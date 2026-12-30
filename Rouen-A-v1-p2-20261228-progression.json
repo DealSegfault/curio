@@ -1,0 +1,1 @@
+{"status": "stopped", "completed": 10, "total": 929, "pass_number": 1, "speed": 1, "pressure": 2, "elapsed_s": 100.0, "start_local": "2026-12-28T14:36:00.101536+01:00", "updated_local": "2026-12-28T14:37:40.072827+01:00", "current_path": 11, "reason": "[WinError 31] Un p\u00e9riph\u00e9rique attach\u00e9 au syst\u00e8me ne fonctionne pas correctement.", "parked": false}

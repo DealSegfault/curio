@@ -1,0 +1,17 @@
+{
+  "avant": {
+    "traits": 604,
+    "cycles_stylo": 604,
+    "encre_mm": 8982.135177299777,
+    "vide_mm": 2631.04816460588
+  },
+  "apres": {
+    "traits": 604,
+    "cycles_stylo": 604,
+    "encre_mm": 8982.135177299857,
+    "vide_mm": 1973.1877236737027
+  },
+  "gain_vide_pct": 25.003739946004455,
+  "borne_xy_100mm_s": 109.55322900973559,
+  "scenario_50mm_s_et_035s_par_trait": 430.50645801947115
+}

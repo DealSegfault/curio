@@ -1,0 +1,27 @@
+const {chromium}=require('playwright'),cp=require('node:child_process'),assert=require('node:assert')
+;(async()=>{
+ const proc=cp.spawn('node',['Atelier-Web/server.cjs','--no-open'],{windowsHide:true})
+ let browser
+ try{
+ const url=await new Promise(r=>proc.stdout.once('data',b=>r(b.toString().trim())))
+ browser=await chromium.launch({channel:'msedge',headless:true})
+ const p=await browser.newPage({viewport:{width:1380,height:875}})
+ p.setDefaultTimeout(7500)
+ const errors=[];p.on('pageerror',e=>errors.push(e.message))
+ await p.addInitScript(()=>{window.EventSource=class{constructor(){window.bus=this}}})
+ await p.route('**/api/trace?*',r=>r.fulfill({json:{id:'b'.repeat(32),box:[0,0,10,10],paths:[[[0,0],[10,10]],[[10,10],[0,10]]]}}))
+ await p.goto(url);await p.waitForSelector('#list details')
+ await p.locator('#pending button').click()
+ assert.equal(await p.locator('details.event').count(),4)
+ await p.locator('#search').fill('Notre-Dame')
+ await p.locator('#list details').first().waitFor()
+ await p.screenshot({path:'work/carnet.png'})
+ await p.locator('[data-page=suivi]').click()
+ const emit=(status,completed)=>p.evaluate(({status,completed})=>window.bus.onmessage({data:JSON.stringify({id:'b'.repeat(32),status,total:2,completed,operation:'travail',elapsed_s:5,eta_s:5,source:"Test local"})}),{status,completed})
+ await emit('running',1);await p.waitForSelector('#path')
+ assert.equal(await p.locator('#count').innerText(),'1 / 2')
+ await emit('stale',1);assert.equal(await p.locator('#stage').innerText(),'Signal interrompu')
+ await emit('complete',2);assert.equal(await p.locator('#percent').innerText(),'100 %')
+ assert.deepEqual(errors,[]);console.log('Agenda réel, notes en attente, recherche, flux simulé 50%, perte de signal, 100% OK')
+ }finally{await browser?.close();proc.kill()}
+})().catch(e=>{console.error(e);process.exit(1)})

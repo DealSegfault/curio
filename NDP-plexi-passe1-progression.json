@@ -1,0 +1,1 @@
+{"status": "stopped", "completed": 3, "total": 703, "pass_number": 1, "elapsed_s": 46.2, "start_local": "2026-12-27T17:36:46.699326+01:00", "updated_local": "2026-12-27T17:37:32.917222+01:00", "current_path": 4, "reason": "USB request timed out", "parked": false}

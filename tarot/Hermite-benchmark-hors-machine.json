@@ -1,0 +1,17 @@
+{
+  "original_strokes": 604,
+  "joined_strokes": 604,
+  "draw_mm": 8982.1,
+  "original_travel_mm": 2631.0,
+  "nearest_travel_mm": 2867.1,
+  "optimized_travel_mm": 2456.7,
+  "travel_gain_pct": 6.6,
+  "ideal_draw_seconds": 89.8,
+  "ideal_total_xy_seconds": 114.4,
+  "scenarios_s": {
+    "30": 592.7,
+    "50": 440.2,
+    "70": 374.8,
+    "100": 325.8
+  }
+}

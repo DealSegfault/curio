@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="/mark.svg"><title>Atelier Curio 2</title>
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/creation.css"><script type="module" src="/app.js"></script><link rel="stylesheet" href="/help.css"><script type="module" src="/help.js"></script></head>
+<body><a class="skip" href="#view">Aller au contenu</a>
+<aside id="rail"><div class="brand"><svg viewBox="0 0 42 46" width="40" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M21 2 40 14v18L21 44 2 32V14Z M21 2v42M2 14l19 12 19-12M2 20l19 12 19-12M2 26l19 12 19-12M7 11l14 9 14-9M12 8l9 6 9-6"/></svg><span>Atelier<small>CURIO 2</small></span></div>
+<nav aria-label="Atelier"></nav>
+<div class="railEnd"><div id="device"><span class="dot"></span>Vérification USB</div><button type="button" id="disarm" disabled>Désarmer</button><div id="lockStatus" role="status" hidden></div><button id="legacy">Outils avancés ↗</button></div></aside>
+<main><header id="head"><div><div class="eyebrow" id="kicker"></div><h1></h1></div><div id="actions"></div></header><div id="view" tabindex="-1"></div></main>
+<div role="status" id="toast" hidden></div>
+<dialog id="note"><form><h2>Note d’atelier</h2><label>Projet<input name="titre" required maxlength="160"></label><label>Résultat ou observation<textarea name="details" rows="4" maxlength="4000"></textarea></label><label>Prochaine étape<input name="suite" maxlength="500"></label><div class="row"><button type="button" id="dismiss">Annuler</button><button class="primary">Enregistrer aujourd’hui</button></div></form></dialog>
+</body></html>
+

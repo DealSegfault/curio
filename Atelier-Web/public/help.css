@@ -1,0 +1,20 @@
+#guideBar,.guideHead{display:flex;align-items:center;gap:12px}
+#guideBar{background:#e8f1eb;border-radius:12px;padding:6px 10px;margin:0 0 16px}
+#guideOpen{white-space:nowrap;color:#11675b}
+#guideOpen kbd{font:12px 'Segoe UI';opacity:.75;margin-left:6px}
+#guideTip,#guideBox .guideList button{background:transparent;border:0;text-align:left;white-space:normal;height:auto;color:#21544c;box-shadow:none;font-size:14px;line-height:1.4;padding:8px;justify-content:start}
+#guideTip:hover{text-decoration:underline}
+#guideBox{width:min(900px,94vw);max-width:94vw;background:#f9f8f4;color:#193530;padding:20px;border:0;border-radius:18px}
+#guideBox::backdrop{background:#102e2975}
+.guideHead{justify-content:space-between;margin-bottom:14px}
+.guideHead h2{margin:0}
+#guideBox input{width:100%;margin-bottom:14px}
+.guideCols{display:grid;grid-template-columns:31% 1fr;height:57vh;gap:12px}
+.guideList,#guideBox article{overflow:auto;overscroll-behavior:contain}
+#guideBox .guideList button{width:100%;display:block}
+#guideBox .guideList button:hover{background:#e8f1eb}
+#guideBox .guideList button[aria-current]{background:#11675b;color:white}
+#guideBox article{background:white;border-radius:12px;padding:20px;line-height:1.55;font-size:16px}
+#guideBox article p{white-space:pre-line}
+#guideBox h3{font:24px Georgia;margin:0}
+@media(max-width:680px){.guideCols{grid-template-columns:100%;grid-template-rows:30% 1fr}#guideOpen kbd{display:none}#guideBar{gap:4px;padding:4px}}

@@ -1,0 +1,84 @@
+[
+  {
+    "phase": "connect",
+    "firmware": "CURIO 2 V1.12",
+    "ms": 4687
+  },
+  {
+    "phase": "baseline",
+    "status": "0",
+    "position": [
+      162,
+      332,
+      10
+    ],
+    "rtt_ms": 78,
+    "fresh": true
+  },
+  {
+    "phase": "after_10s_idle",
+    "status": "0",
+    "position": [
+      162,
+      332,
+      10
+    ],
+    "rtt_ms": 63,
+    "fresh": true
+  },
+  {
+    "phase": "poll_1",
+    "status": "0",
+    "position": [
+      162,
+      332,
+      10
+    ],
+    "rtt_ms": 109,
+    "fresh": true
+  },
+  {
+    "phase": "poll_2",
+    "status": "0",
+    "position": [
+      162,
+      332,
+      10
+    ],
+    "rtt_ms": 78,
+    "fresh": true
+  },
+  {
+    "phase": "poll_3",
+    "status": "0",
+    "position": [
+      162,
+      332,
+      10
+    ],
+    "rtt_ms": 47,
+    "fresh": true
+  },
+  {
+    "phase": "poll_4",
+    "status": "0",
+    "position": [
+      162,
+      332,
+      10
+    ],
+    "rtt_ms": 47,
+    "fresh": true
+  },
+  {
+    "phase": "poll_5",
+    "status": "0",
+    "position": [
+      162,
+      332,
+      10
+    ],
+    "rtt_ms": 78,
+    "fresh": true
+  }
+]

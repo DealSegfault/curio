@@ -1,0 +1,77 @@
+{
+  "rea": "7.2.0",
+  "sha256": "e2fe25b7f872f8cc9ceda60da1ce77762d73423aacf25238c354dc15e2b900e1",
+  "observations": [
+    {
+      "evidence": "ev_911cc9f3cd798060b102e0b1514ff6fb65b806e53c9eb0836267caca85b649a8",
+      "window": {
+        "offset": 208382976,
+        "length": 680
+      },
+      "indices": [
+        {
+          "offset": 208383104,
+          "value": "is_electrostatic_mat_loaded"
+        }
+      ]
+    },
+    {
+      "evidence": "ev_02305dba018e847ef71f144eabeeecff7ebccb1c7ebe78892cd12ab01df244b8",
+      "window": {
+        "offset": 208260352,
+        "length": 1560
+      },
+      "indices": [
+        {
+          "offset": 208260417,
+          "value": "auto_media_thickness"
+        },
+        {
+          "offset": 208260449,
+          "value": "router_auto_media_thickness"
+        },
+        {
+          "offset": 208260870,
+          "value": "curio2"
+        },
+        {
+          "offset": 208260958,
+          "value": "tool_height "
+        },
+        {
+          "offset": 208260976,
+          "value": "':update_var tool_height media_thickness"
+        }
+      ]
+    },
+    {
+      "evidence": "ev_dc1712928f4761fbf65c8a22629d189fe6dd137563e2cfb2ddfa867b86247217",
+      "window": {
+        "offset": 209757920,
+        "length": 1024
+      },
+      "indices": [
+        {
+          "offset": 209757968,
+          "value": "PCode_command.TR"
+        },
+        {
+          "offset": 209758081,
+          "value": "electrostatic_absorption off"
+        },
+        {
+          "offset": 209758113,
+          "value": "electrostatic_absorption on"
+        },
+        {
+          "offset": 209758512,
+          "value": "PCode_command.TP"
+        },
+        {
+          "offset": 209758657,
+          "value": "media_thickness "
+        }
+      ]
+    }
+  ]
+}
