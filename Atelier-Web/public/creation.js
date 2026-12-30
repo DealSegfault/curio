@@ -44,7 +44,6 @@ export async function mount(root,ctx){
         <div class="cr-line"><h2 id="cr-name">Aperçu</h2><button class="cr-icon" data-action="star" title="Favori dans la bibliothèque Dot" aria-label="Favori dans la bibliothèque Dot">☆</button></div>
         <div class="cr-line cr-actions">
           <button data-action="validate" class="cr-primary">Vérifier le plan</button>
-          <button data-action="follow" class="cr-primary" hidden>Préparer le départ →</button>
         </div>
       </div>
       <div id="cr-note" role="status"></div>
@@ -205,7 +204,6 @@ export async function mount(root,ctx){
     state.validation=null;state.plan=null;gridPlan=null
     ctx.media.stopWaiting()
     showEstimate()
-    btn('follow').hidden=true
     $('#cr-download').replaceChildren()
     say('')
   }
@@ -514,9 +512,7 @@ export async function mount(root,ctx){
       }
       const plan={...z,composition:composition(),id:source(),largeur_mm:s.width,profil:s.type==='dessin'?'papier_feutre':'plexi_scotch',rotation:s.rotation,miroir:s.mirror}
       if(state.plan&&state.validation?.panneau_disponible&&JSON.stringify(state.plan)===JSON.stringify(plan)&&state.validation.speed===s.speed){
-        btn('follow').hidden=false
-        say('Plan inchangé · '+state.validation.traits+' traits')
-        await ctx.media.prepare({force:true})
+        await ctx.navigate('suivi')
         return
       }
       say('Optimisation des déplacements et vérification des marges…')
@@ -531,21 +527,22 @@ export async function mount(root,ctx){
       if(!result.geometrie_ok||result.blocage){say(result.blocage||'Le tracé dépasse la zone utile.',true);return}
       const ready=result.panneau_disponible&&s.type==='dessin'
       state.plan=ready?plan:null
-      if(ready)state.preview=board.cloneNode(true)
-      btn('follow').hidden=!ready
+      if(ready){
+        state.preview=board.cloneNode(true)
+        await ctx.navigate('suivi')
+        return
+      }
       const gain=result.mesures?.gain_vide_pct
-      const summary=[ready?'Plan vérifié':s.type==='dessin'?'Plan vérifié hors ligne':'Aperçu de gravure uniquement']
+      const summary=[s.type==='dessin'?'Plan vérifié hors ligne':'Aperçu de gravure uniquement']
       if(result.traits)summary.push(fmt(result.traits)+' traits au total')
       if(Number.isFinite(gain))summary.push('Trajets à vide réduits de '+fmt(gain)+' %')
       if(result.points_isoles)summary.push(fmt(result.points_isoles)+' détails écartés au pas de 0,05 mm')
       if(s.type==='dessin'&&!ready)summary.push('Vérifie la connexion USB puis revérifie le plan')
       say(summary.join(' · '))
-      if(ready)await ctx.media.prepare({force:true})
     })
   }
   async function run(action){
     if(action==='validate'&&!busy)return validate()
-    if(action==='follow'){ctx.navigate('suivi');return}
     if(action==='prev'||action==='next'){s.page+=action==='prev'?-1:1;page();return}
     if(action==='letter'){dialog.showModal();return}
     if(action==='close'){dialog.close();return}
@@ -653,7 +650,6 @@ export async function mount(root,ctx){
       select({id:path.toLowerCase(),nom:baseName(path)})
     }catch(error){toast(error.message)}
   }else if(state.source)select(state.source,true)
-  btn('follow').hidden=!state.plan||!state.validation?.panneau_disponible
   load().catch(e=>{grid.textContent='Bibliothèque indisponible.';say(e.message,true)})
   return ()=>{active=false;clearTimeout(delayed);clearTimeout(timer);request++;dialog.close()}
 }

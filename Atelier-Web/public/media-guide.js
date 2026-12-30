@@ -9,7 +9,7 @@ export function createMediaGuide(tool){
   let raw='',cycle=''
   let usb=null,auto=false,requiresHold=false,restored=false
   let deadline=0,timer,preparation=0,inFlight=null
-  const activePlate=()=>usb?.tr1_brut==='1'
+  const activePlate=()=>/^0*1$/.test(String(usb?.tr1_brut??''))
   const ready=()=>!pending&&!error&&usb?.feutre_1_et_2_vide&&['measured','done'].includes(phase)&&usb.etat_brut==='0'&&String(usb.position_brute)==='0,0,10'&&(!auto||activePlate())
   const reason=()=>pending?'Contrôle en cours…':error||(!usb?'Vérifie la connexion et le montage.':auto&&!activePlate()?'Active le plateau électrostatique.':!['measured','done'].includes(phase)?'Vérifie la hauteur du papier.':!usb.feutre_1_et_2_vide?'Installe le feutre en logement 1 et laisse le 2 vide, puis vérifie le montage.':'')
   function check(){
@@ -142,16 +142,19 @@ export function createMediaGuide(tool){
     const next=JSON.stringify([type,w,h])
     auto=['dessin','decoupe'].includes(type)&&[+w,+h].sort((a,b)=>a-b).join()==='210,297'
     const hold=requiresHold=type!=='gravure'
+    const needsPen=type==='dessin'
     if(key&&key!==next)reset({newMount:true})
     key=next
     node.innerHTML=`<div class="mediaBar" role="status">
       <span class="mediaLight" data-hold>Électrostatique <b></b></span>
       <span class="mediaLight" data-height>Hauteur <b></b></span>
+      <span class="mediaLight" data-pen>Feutre <b></b></span>
       <button type="button" class="mediaNext"></button></div>
       <div class="mediaStep"><span></span></div>`
     const find=s=>node.querySelector(s)
-    const electro=find('[data-hold]'),height=find('[data-height]'),action=find('.mediaNext')
+    const electro=find('[data-hold]'),height=find('[data-height]'),pen=find('[data-pen]'),action=find('.mediaNext')
     electro.hidden=!hold
+    pen.hidden=!needsPen
     notify=onChange
     canPoll=opts.canPoll||(()=>true)
     function light(el,ok){
@@ -169,6 +172,9 @@ export function createMediaGuide(tool){
         height.querySelector('b').textContent=restored?'Mesure relue':'Mesurée'
         height.title='Hauteur détectée sur la machine · valeur brute '+raw
       }
+      const penOk=!!usb?.feutre_1_et_2_vide
+      light(pen,penOk)
+      pen.querySelector('b').textContent=penOk?'Logement 1':!usb?'À vérifier':usb.deux_vides?'À installer':'Outils '+(usb.outils_bruts||'?')
       const canAutoMeasure=auto&&phase==='start'&&!!usb&&activePlate()&&!!usb.deux_vides
       action.disabled=pending
       action.hidden=phase==='done'||phase==='measured'||phase==='failed'||(auto?!canAutoMeasure:!!deadline)
@@ -225,7 +231,7 @@ export function createMediaGuide(tool){
         if(!['idle','complete','stopped','error'].includes(status.status))throw Error('Attends la fin du travail en cours.')
         const {lecture}=await tool('calibrer_hauteur',{lecture_usb:true})
         if(token!==generation||!node.isConnected)return
-        if(!lecture||lecture.etat_brut!=='0')throw Error('La Curio ne signale pas le repos. Vérifie son état.')
+        if(!lecture||lecture.etat_brut!=='0'||String(lecture.position_brute)!=='0,0,10')throw Error('La Curio ne signale pas le repos à l’origine relevée. Vérifie son état.')
         if(type==='dessin'&&!lecture.feutre_1_et_2_vide)throw Error('Vérifie le feutre en logement 1 et le logement 2 vide.')
         usb={...usb,...lecture};phase=initial==='start'?(hold?'hold':'measure'):'done'
       }catch(err){

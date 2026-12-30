@@ -213,11 +213,12 @@ function monitor(root){
  <button id="refreshMount">Vérifier le montage</button>
  <section id="runEstimate" class="drawingEstimate" aria-label="Estimation du dessin" hidden>
  <div><strong>Temps estimé du dessin</strong><small>Hors préparation et confirmations</small></div><b></b></section>
+ <p id="launchBlocked" role="status" class="wrap" hidden></p>
  <button class="launch" data-op="travail" disabled>Démarrer le dessin</button>
  <div class="row"><button data-op="perimetre" disabled>Périmètre à blanc</button><button data-op="essai" disabled>Essai 3 mm sur chute</button></div>
  <small id="consent">Confirme le montage dans le panneau local, puis le contour avant le tracé.</small>
  <button id="prepare">Retour à la création</button></div>
- <p id="incident" role="status" class="wrap"></p><button id="recoverRun" hidden>Vérifier après l’interruption</button><button class="danger" id="stop">Demander l’arrêt logiciel</button>
+ <p id="incident" role="status" class="wrap"></p><button id="recoverRun" class="primary" hidden>Vérifier après l’interruption</button><button class="danger" id="stop">Demander l’arrêt logiciel</button>
  </div></div>`
  $('#prepare').onclick=()=>navigate('creation')
  const setupOk=media.ready
@@ -276,7 +277,7 @@ function monitor(root){
   const d=live||{}, status=connected&&!d.stale?d.status:'stale', total=d.total||0, pct=total?Math.min(100,(d.completed||0)*100/total):0
   const active=!['idle','complete','stopped','error','stale'].includes(status)
   if(submitted&&d.id!==initialId&&!active&&!d.motionPending)submitted=false
-  const show=!!d.id&&(active||submitted&&d.id!==initialId||!ready)
+  const show=(!!d.id&&(active||d.stale||(submitted&&d.id!==initialId)||!ready))||(d.stale&&!d.id)
   $('#runInfo').hidden=!show
   $('#runPlan').hidden=active||submitted
   if(submitted&&!active&&d.id!==initialId){
@@ -287,7 +288,7 @@ function monitor(root){
   $('#stop').hidden=!active
   $('#recoverRun').hidden=!(connected&&d.stale&&d.id)
   $('#recoverRun').disabled=busy||switching||!!d.motionPending
-  $('#incident').hidden=!show
+  $('#incident').hidden=!show&&connected
   const showPlot=show&&active
   $('#sheetPreview').hidden=showPlot
   $('#visualTitle').textContent=showPlot?(active?'Parcours en direct':'Dernier parcours'):'Planche'
@@ -309,6 +310,16 @@ function monitor(root){
   $('#elapsed').textContent=duration(d.elapsed_s);$('#eta').textContent=status==='stale'?'—':duration(d.eta_s)
   $('#parked').textContent=d.parked===true?'Confirmé':'Non confirmé'
   $('#incident').textContent=d.reason||(['stale','error','stopped'].includes(status)?'Position à contrôler avant tout nouvel essai. Aucune reprise automatique.':'')
+  const blocked=submitted?'Départ déjà envoyé.'
+    :live?.disarmed?'Atelier désarmé. Réarme dans la barre latérale après contrôle physique.'
+    :!connected?'Flux local déconnecté. Attends la reconnexion ou recharge la fenêtre.'
+    :d.stale?'Départ bloqué : un suivi précédent a été interrompu. Contrôle la machine puis clique sur « Vérifier après l’interruption ».'
+    :!['idle','complete','stopped','error'].includes(status)?'Un travail est déjà en cours.'
+    :!setupOk()?(media.reason()||'Vérifie le montage.')
+    :''
+  const lb=$('#launchBlocked')
+  lb.hidden=!ready||active||submitted||!blocked
+  lb.textContent=blocked
   root.querySelectorAll('[data-op]').forEach(b=>b.disabled=submitted||live?.disarmed||switching||busy||!setupOk()||!state.plan||!ready||!['idle','complete','stopped','error'].includes(status))
   $('#stop').disabled=['idle','complete','stopped','error'].includes(status)
   if(!canPoll())autoChecked=false
@@ -398,8 +409,6 @@ $('#disarm').onclick=async()=>{
    live={...live,...result}
    state.plan=null;state.validation=null;media.reset({newMount:false})
    if(current==='suivi')monitor(view.firstElementChild)
-   const next=$('[data-action="follow"]')
-   if(next)next.hidden=true
    const estimate=$('#cr-estimate')
    if(estimate)estimate.hidden=true
    toast(result.disarmed?'Départs bloqués. Aucun relevage mécanique.':'Réarmé. Vérifie le plan avant de démarrer.')

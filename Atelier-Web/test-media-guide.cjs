@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
@@ -48,6 +49,7 @@ function makeNode() {
   const els = {
     '[data-hold]': initEl(),
     '[data-height]': initEl(),
+    '[data-pen]': initEl(),
     '.mediaNext': initEl(),
     '.mediaStep': initEl(),
     '.mediaStep span': initEl(),
@@ -118,6 +120,9 @@ async function main() {
     assert(node.els['[data-hold]'].classList.contains('confirmed'));
     assert(node.els['[data-height]'].classList.contains('confirmed'));
     assert.equal(node.els['[data-height]']._b.textContent, 'Mesure relue');
+    assert(node.els['[data-pen]'].classList.contains('confirmed'));
+    assert.equal(node.els['[data-pen]']._b.textContent, 'Logement 1');
+    assert.equal(node.els['[data-pen]'].hidden, false);
     assert.equal(timers.pendingCount(), 0);
     assert(notifies > 0);
   }
@@ -149,6 +154,8 @@ async function main() {
     await timers.flushOne(); // TR1=1, TP1=200, deux_vides=true
     assert.equal(node.els['[data-hold]'].classList.contains('confirmed'), true);
     assert.equal(node.els['[data-height]'].classList.contains('confirmed'), false);
+    assert.equal(node.els['[data-pen]'].classList.contains('confirmed'), false);
+    assert.equal(node.els['[data-pen]']._b.textContent, 'À installer');
     assert.equal(node.els['.mediaNext'].hidden, false, 'Measure button must stay visible while read-only polling runs');
 
     await timers.flushOne(); // transient error during machine movement
@@ -156,10 +163,14 @@ async function main() {
 
     await timers.flushOne(); // TP1=9 detected, still waiting for felt pen
     assert.equal(node.els['[data-height]'].classList.contains('confirmed'), true);
+    assert.equal(node.els['[data-pen]'].classList.contains('confirmed'), false);
+    assert.equal(node.els['[data-pen]']._b.textContent, 'À installer');
     assert.equal(media.ready(), false);
     assert.equal(timers.pendingCount(), 1);
 
     await timers.flushOne(); // 7,0 detected -> ready!
+    assert.equal(node.els['[data-pen]'].classList.contains('confirmed'), true);
+    assert.equal(node.els['[data-pen]']._b.textContent, 'Logement 1');
     assert.equal(media.ready(), true);
     assert.equal(timers.pendingCount(), 0);
   }
@@ -311,7 +322,66 @@ async function main() {
     assert.equal(media.ready(), true);
   }
 
-  console.log('media-guide tests OK (7 scenarios)');
+  // 8. Wrong tool slot shows amber Outils <raw>; gravure hides [data-pen]; TR1 leading zero ('01') is accepted.
+  {
+    sessionStorage.clear();
+    const media = mod.createMediaGuide(async () => ({
+      etat_brut: '0',
+      position_brute: [0, 0, 10],
+      tr1_brut: '01',
+      tp1_brut: '8',
+      outils_bruts: '1,0',
+      feutre_1_et_2_vide: false,
+      deux_vides: false,
+    }));
+    const node = makeNode();
+    media.bind(node, a4);
+    await media.prepare();
+    assert.equal(node.els['[data-hold]'].classList.contains('confirmed'), true, 'tr1_brut 01 must be treated as active');
+    assert.equal(node.els['[data-height]'].classList.contains('confirmed'), true);
+    assert.equal(node.els['[data-pen]'].classList.contains('confirmed'), false);
+    assert.equal(node.els['[data-pen]']._b.textContent, 'Outils 1,0');
+    assert.equal(media.ready(), false);
+    media.stopWaiting();
+
+    const gravNode = makeNode();
+    media.bind(gravNode, { type: 'gravure', w: 210, h: 297 });
+    assert.equal(gravNode.els['[data-pen]'].hidden, true, 'gravure must hide [data-pen]');
+  }
+
+  // 9. Non-A4 calibrer_hauteur rejects non-origin position_brute.
+  {
+    sessionStorage.clear();
+    const media = mod.createMediaGuide(async (name) => {
+      if (name === 'identifier_outils') return { etat_brut: '0', position_brute: [0, 0, 10], feutre_1_et_2_vide: true, deux_vides: false };
+      if (name === 'surveiller_travail') return { status: 'idle' };
+      if (name === 'calibrer_hauteur') return { lecture: { etat_brut: '0', position_brute: [10, 0, 10], feutre_1_et_2_vide: true, deux_vides: false } };
+      throw new Error('unexpected ' + name);
+    });
+    const node = makeNode();
+    media.bind(node, { type: 'dessin', w: 150, h: 150 });
+    await media.prepare();
+    await node.els['.mediaNext'].onclick({ detail: 1 }); // hold -> measure
+    await node.els['.mediaNext'].onclick({ detail: 1 }); // calibrer_hauteur
+    assert.equal(media.ready(), false);
+    assert.match(node.els['.mediaStep span'].textContent, /origine relevée/);
+  }
+
+  // 10. Structural checks: no duplicate follow button in creation.js; auto-switch to suivi; stale & #launchBlocked in app.js.
+  {
+    const creationSrc = fs.readFileSync(path.join(__dirname, 'public/creation.js'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(__dirname, 'public/app.js'), 'utf8');
+    const creationCss = fs.readFileSync(path.join(__dirname, 'public/creation.css'), 'utf8');
+    assert(!creationSrc.includes('data-action="follow"'), 'creation.js must not render data-action="follow"');
+    assert(!creationSrc.includes("btn('follow')"), 'creation.js must not reference btn(\'follow\')');
+    assert(creationSrc.includes("await ctx.navigate('suivi')"), 'creation.js validate() must navigate directly to suivi');
+    assert(!creationCss.includes('data-action=follow'), 'creation.css must not contain follow button rules');
+    assert(!appSrc.includes('data-action="follow"'), 'app.js must not reference data-action="follow"');
+    assert(appSrc.includes('d.stale') && /const show=.*d\.stale/.test(appSrc), 'app.js show must include d.stale');
+    assert(appSrc.includes('id="launchBlocked"'), 'app.js must render #launchBlocked');
+  }
+
+  console.log('media-guide tests OK (10 scenarios)');
 }
 
 main().catch((err) => {
