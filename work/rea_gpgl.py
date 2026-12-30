@@ -1,2 +1,0 @@
-from rea_calls import *
-for a in [0x10aaaa0,0x1097740,0x10b7490,0x10bc730,0x10e0190,0x8ec8970]:show(a,150000)

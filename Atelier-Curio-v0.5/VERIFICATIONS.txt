@@ -1,9 +1,0 @@
-OK raccord exact + orientations + conservation de chaque segment
-OK SVG cubic, quadratic, arc, transform, sous-chemins, calques et groupes cach├®s
-OK export du nouveau bloc seul + d├®calage XY
-OK ordre source verrouill├®
-OK SVG r├®import├® : coordonn├®es et groupes
-OK PNG import├® en axe et en contours
-OK objet SVG non g├®r├® refus├® explicitement
-OK aller-retour natif Curio sans perte
-OK interface : ouvrir ÔåÆ calculer ÔåÆ aper├ºu ÔåÆ exporter ; modification invalide le r├®sultat
