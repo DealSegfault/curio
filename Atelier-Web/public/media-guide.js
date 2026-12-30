@@ -1,6 +1,6 @@
 /** État du montage courant uniquement. Une lecture USB ne prouve ni le maintien ni la mesure. */
 const waitLimit=8*60*1000, pollInterval=2000, maxPollErrors=15
-const fatalPollError=/V1\.12|firmware détecté|désarmé|indisponible|non identifié|TP1 non reconnue|TR1 non reconnue|hors ligne/i
+const fatalPollError=/V1\.12|firmware détecté|désarmé|indisponible|non identifié|TP1 non reconnue|TR1 non reconnue|hors ligne|Accès refusé/i
 const atHome=p=>{
   const a=Array.isArray(p)?p:String(p??'').split(',')
   return a.length===3&&/^[01]$/.test(String(a[0]))&&/^[01]$/.test(String(a[1]))&&String(a[2])==='10'
@@ -205,7 +205,7 @@ export function createMediaGuide(tool){
       }
       find('.mediaStep span').textContent=error||hint
       find('.mediaStep').hidden=!auto&&phase==='start'&&!error
-      node.dataset.guiding=String(phase==='hold'||phase==='measure'||pending||!!deadline)
+      node.dataset.guiding=String(phase==='hold'||phase==='measure'||pending)
     }
     action.onclick=async e=>{
       if(['failed','measured'].includes(phase)||pending||ready()||e.detail>1||!node.isConnected)return

@@ -504,7 +504,112 @@ async function main() {
     assert(creationSrc.includes('ctx.onLive?.(checkMount)'), 'creation.js must register onLive');
   }
 
-  console.log('media-guide tests OK (13 scenarios)');
+  // 14. Layout stability checks: #cr-note sits below .cr-mat, drag caches inv, #cr-note reserves height, scrollbar-gutter is stable.
+  {
+    const creationSrc = fs.readFileSync(path.join(__dirname, 'public/creation.js'), 'utf8');
+    const creationCss = fs.readFileSync(path.join(__dirname, 'public/creation.css'), 'utf8');
+    const styleCss = fs.readFileSync(path.join(__dirname, 'public/style.css'), 'utf8');
+    assert(creationSrc.indexOf('id="cr-note"') > creationSrc.indexOf('class="cr-mat"'), '#cr-note must appear below .cr-mat');
+    assert(creationSrc.includes('point(e,drag.inv)'), 'creation.js must reuse cached drag.inv during drag');
+    assert(creationSrc.includes('reset(true)'), 'creation.js must preserve #cr-note during pointermove');
+    assert(!creationCss.includes('#cr-note:empty{display:none}'), 'creation.css must not collapse #cr-note with display:none');
+    assert(creationCss.includes('#cr-note:empty{visibility:hidden'), 'creation.css must hide empty #cr-note with visibility:hidden');
+    assert(styleCss.includes('scrollbar-gutter:stable'), 'style.css must stabilize scrollbar gutter');
+  }
+
+  // 15. live-plot.js renders bold black confirmed/partial strokes, full-canvas X/Y crosshair axes, mm badges, and clamps parked origin.
+  {
+    const { drawLivePath } = await import(pathToFileURL(path.join(__dirname, 'public/live-plot.js')).href);
+    const makeCtx = () => {
+      const strokes = [], lines = [], texts = [];
+      let cur = [];
+      return {
+        strokes, lines, texts,
+        strokeStyle: '', fillStyle: '', lineWidth: 0, lineJoin: '', lineCap: '', font: '', textBaseline: '', textAlign: '',
+        clearRect() {},
+        beginPath() { cur = []; },
+        moveTo(x, y) { cur.push(['M', x, y]); },
+        lineTo(x, y) { cur.push(['L', x, y]); lines.push([cur.at(-2), cur.at(-1)]); },
+        arc() { cur.push(['A']); },
+        setLineDash(d) { this._dash = d; },
+        stroke() { strokes.push({ style: this.strokeStyle, width: this.lineWidth, dash: this._dash || [], ops: cur.slice() }); },
+        fill() {},
+        fillRect() {},
+        fillText(t, x, y) { texts.push({ t, x, y }); },
+      };
+    };
+    const trace = {
+      box: [0, 0, 1000, 1000],
+      paths: [
+        [[0, 0], [500, 0]],
+        [[500, 0], [500, 500], [1000, 500], [500, 0]], // closed loop partial stroke
+        [[1000, 500], [1000, 1000]],
+      ],
+    };
+    const g = makeCtx();
+    const res = drawLivePath(g, trace, { completed: 1, position_pas: [500, 500, 11], parked: false }, 1300, 1100);
+    assert.equal(res.penDown, true);
+    assert(g.strokes.some(s => s.style === '#c7cfc9' && s.width === 2), 'Remaining strokes must be grey lineWidth 2');
+    assert(g.strokes.some(s => s.style === '#111111' && s.width >= 4), 'Completed strokes must be bold black');
+    assert(g.strokes.some(s => s.style === '#000000' && s.width >= 5), 'Partial pen-down stroke must be bold black');
+    const dashed = g.strokes.find(s => s.dash.length > 0 && s.style === '#d9481f');
+    assert(dashed, 'Crosshair must draw dashed X/Y axes');
+    assert(dashed.ops.some(o => o[0] === 'M' && o[1] === 0) && dashed.ops.some(o => o[0] === 'L' && o[1] === 1300), 'Horizontal axis must span 0..1300');
+    assert(dashed.ops.some(o => o[0] === 'M' && o[2] === 0) && dashed.ops.some(o => o[0] === 'L' && o[2] === 1100), 'Vertical axis must span 0..1100');
+    assert(g.texts.some(t => /^X 25\.0 mm$/.test(t.t)), 'Must draw X mm badge');
+    assert(g.texts.some(t => /^Y 25\.0 mm$/.test(t.t)), 'Must draw Y mm badge');
+
+    const gp = makeCtx();
+    const parked = drawLivePath(gp, trace, { completed: 0, parked: true }, 1300, 1100);
+    assert.equal(parked.penDown, false);
+    assert.deepEqual(parked.pos, [0, 0, 10]);
+  }
+
+  // 16. app.js launches directly with direct:true (no separate confirmation popup window).
+  {
+    const appSrc = fs.readFileSync(path.join(__dirname, 'public/app.js'), 'utf8');
+    assert(appSrc.includes("direct:true"), 'app.js must pass direct:true to executer_');
+  }
+
+  // 17. Hot reload unblocked during passive polling; 403 Accès refusé stops polling; server boot salt and reloadIfIdle present.
+  {
+    sessionStorage.clear();
+    const media = mod.createMediaGuide(async () => ({
+      etat_brut: '0', position_brute: [1, 1, 10], tr1_brut: '0', tp1_brut: '200', outils_bruts: '0,0', feutre_1_et_2_vide: false, deux_vides: true,
+    }));
+    const node = makeNode();
+    media.bind(node, a4);
+    await media.prepare();
+    assert.equal(timers.pendingCount(), 1, 'Passive poll must be scheduled');
+    assert.equal(node.dataset.guiding, 'false', 'Passive polling must not block hot reload');
+    media.stopWaiting();
+
+    const denied = mod.createMediaGuide(async () => {
+      throw new Error('Accès refusé. Recharge la fenêtre de l’atelier.');
+    });
+    const deniedNode = makeNode();
+    denied.bind(deniedNode, a4);
+    await denied.prepare();
+    assert.equal(timers.pendingCount(), 0, '403 Accès refusé must stop polling immediately');
+
+    const serverSrc = fs.readFileSync(path.join(__dirname, 'server.cjs'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(__dirname, 'public/app.js'), 'utf8');
+    assert(serverSrc.includes('hash.update(boot)'), 'server.cjs must mix boot salt into uiVersion');
+    assert(appSrc.includes('function reloadIfIdle()'), 'app.js must define reloadIfIdle');
+    assert(appSrc.includes('if(r.status===403){reloadIfIdle();'), 'app.js must trigger reloadIfIdle on 403');
+  }
+
+  // 18. Resume flow: server.cjs allows reprendre_en_cours and guards auto-exit; app.js renders #resumeRun and keeps #plot visible when resumable.
+  {
+    const serverSrc = fs.readFileSync(path.join(__dirname, 'server.cjs'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(__dirname, 'public/app.js'), 'utf8');
+    assert(serverSrc.includes('reprendre_en_cours'), 'server.cjs must allow reprendre_en_cours');
+    assert(serverSrc.includes('!jobActive&&!clients.size'), 'server.cjs must not auto-exit during an active job');
+    assert(appSrc.includes('id="resumeRun"'), 'app.js must render #resumeRun button');
+    assert(appSrc.includes('show&&(active||!!d.resumable)'), 'app.js must keep #plot visible when job is resumable');
+  }
+
+  console.log('media-guide tests OK (18 scenarios)');
 }
 
 main().catch((err) => {

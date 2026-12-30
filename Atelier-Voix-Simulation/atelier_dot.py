@@ -115,19 +115,19 @@ def installer(m):
         return out
     @tool("ouvrir_panneau_feutre","Ouvre le dernier plan validé. Deux confirmations locales avant contour et tracé.")
     def ouvrir():return panneau_operation('travail')
-    def panneau_operation(operation,vitesse=1):
+    def panneau_operation(operation,vitesse=1,direct=False):
         if (m.ROOT/"manoeuvre.lock").exists():raise ValueError("Atelier désarmé")
         if not pending: raise ValueError("Revalider le travail")
         job=pending.pop()
         job["vitesse_feutre"]=vitesse
         from pilotage import preparer
         _,plan=preparer(job,operation)
-        job=dict(job,operation_dot=operation)
+        job=dict(job,operation_dot=operation,direct_web=bool(direct))
         if not m.USB.enabled or not presence()["usb_present"]:raise ValueError("USB indisponible")
         m.USB.cancel()
         p=subprocess.Popen([sys.executable,"-B",str(m.ROOT/"panneau_dot.py")],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         p.stdin.write(json.dumps(job,default=str).encode());p.stdin.close()
-        return dict(processus=p.pid,operation=operation,borne_pas=plan.box,envoi=False,validation_locale_requise=True)
+        return dict(processus=p.pid,operation=operation,borne_pas=plan.box,envoi=False,validation_locale_requise=not bool(direct))
     m.panneau_operation=panneau_operation
     @tool("rapport_execution","Journaux historiques et dernier panneau Dot. Une progression ne prouve pas le résultat physique.")
     def rapport():

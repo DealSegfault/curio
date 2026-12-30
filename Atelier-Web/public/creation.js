@@ -46,7 +46,6 @@ export async function mount(root,ctx){
           <button data-action="validate" class="cr-primary">Vérifier le plan</button>
         </div>
       </div>
-      <div id="cr-note" role="status"></div>
       <div class="cr-tabs"><button data-action="single">Planche libre</button><button data-action="cards">Multi-cartes</button></div>
       <div class="cr-single cr-tools">
         <select id="which" aria-label="Motif actif"></select>
@@ -57,6 +56,7 @@ export async function mount(root,ctx){
         <svg id="cr-board" role="img" aria-label="Placement sur le support en millimètres" xmlns="http://www.w3.org/2000/svg"></svg>
       </div>
       <div class="cr-line cr-caption"><span id="cr-size"></span><span id="cr-caption"></span></div>
+      <div id="cr-note" role="status"></div>
       <div id="mountGuide"></div>
       <section id="cr-estimate" class="drawingEstimate" aria-label="Estimation du dessin" hidden>
         <div><strong>Temps estimé du dessin</strong><small>Hors préparation et confirmations</small></div><b></b>
@@ -110,7 +110,10 @@ export async function mount(root,ctx){
   const $=q=>el.querySelector(q), all=q=>el.querySelectorAll(q), btn=a=>$('[data-action="'+a+'"]')
   const board=$('#cr-board'), note=$('#cr-note'), grid=$('.cr-grid'), dialog=$('dialog')
   let rows=[],revision=0,request=0,timer,active=true,busy=false,picture=null,gridPlan=null
-  const say=(text,error=false)=>{note.textContent=text;note.classList.toggle('cr-error',error)}
+  const say=(text,error=false)=>{
+    if(note.textContent!==text)note.textContent=text
+    note.classList.toggle('cr-error',error)
+  }
   const panel=$('#tracePanel'), cache=new Map(), failures=new Map()
   const keyOf=a=>JSON.stringify([a.item.id,a.width,s.pen])
   const option=a=>cache.get(keyOf(a))?.rows.find(r=>r.key===a.method)
@@ -211,13 +214,13 @@ export async function mount(root,ctx){
       checkMount()
     }
   }
-  function reset(){
+  function reset(keepNote=false){
     revision++
     state.validation=null;state.plan=null;gridPlan=null
     ctx.media.stopWaiting()
     showEstimate()
     $('#cr-download').replaceChildren()
-    say('')
+    if(!keepNote)say('')
   }
   function sync(){
     updateGuide()
@@ -362,13 +365,13 @@ export async function mount(root,ctx){
     return JSON.stringify({ecart:sheet.gap,objets:sheet.items.map(a=>({id:a.item.id,methode:a.method,pointe:s.pen,x:a.x,y:a.y,width:a.width,rotation:a.rotation,mirror:a.mirror}))})
   }
   let drag=null
-  const point=e=>new DOMPoint(e.clientX,e.clientY).matrixTransform(board.getScreenCTM().inverse())
+  const point=(e,inv=board.getScreenCTM().inverse())=>new DOMPoint(e.clientX,e.clientY).matrixTransform(inv)
   board.onpointerdown=e=>{
     if(busy||drag||e.button!==0||e.target.dataset.obj==null)return
-    const i=+e.target.dataset.obj,p=point(e),a=sheet.items[i]
+    const i=+e.target.dataset.obj,inv=board.getScreenCTM().inverse(),p=point(e,inv),a=sheet.items[i]
     board.setPointerCapture(e.pointerId)
     if(i!==sheet.index)focusItem(i)
-    drag={dx:p.x-a.x,dy:p.y-a.y,a,id:e.pointerId}
+    drag={dx:p.x-a.x,dy:p.y-a.y,a,id:e.pointerId,inv}
     if(e.target.dataset.corner){
       const [sx,sy]=e.target.dataset.corner.split(',').map(Number)
       const swap=a.rotation%180!==0
@@ -378,8 +381,8 @@ export async function mount(root,ctx){
   }
   board.onpointermove=e=>{
     if(!drag||drag.id!==e.pointerId||current()!==drag.a)return
-    const p=point(e),a=drag.a
-    reset()
+    const p=point(e,drag.inv),a=drag.a
+    reset(true)
     if(drag.resize){
       const {sx,sy,p:start,width,u,v,x,y}=drag.resize
       // Projection sur la diagonale du motif, coin opposé fixe.

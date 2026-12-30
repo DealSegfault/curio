@@ -21,7 +21,8 @@ function start(lease){
 const cfg = JSON.parse(execFileSync(python,['-B','companion.py','config'],opts));
 const usb = cfg.usb && !silent && process.env.CURIO_USB_OPT_IN !== '0';
 const csrf = crypto.randomBytes(32).toString('hex');
-const allowed = new Set(('lire_media_v116 mesurer_hauteur_a4 preparer_media_studio preparer_temoin_decoupe confirmer_apercu_decoupe simuler_execution_temoin_decoupe agenda agenda_noter agenda_terminer bilan_reglages noter_essai observations_hauteur calibrer_hauteur identifier_outils enregistrer_hauteur etat_atelier diagnostic_machine rapport_execution reprendre_travail valider_travail annuler executer_perimetre executer_essai executer_travail surveiller_travail clore_suivi_interrompu '+
+const boot = crypto.randomBytes(4).toString('hex');
+const allowed = new Set(('lire_media_v116 mesurer_hauteur_a4 preparer_media_studio preparer_temoin_decoupe confirmer_apercu_decoupe simuler_execution_temoin_decoupe agenda agenda_noter agenda_terminer bilan_reglages noter_essai observations_hauteur calibrer_hauteur identifier_outils enregistrer_hauteur etat_atelier diagnostic_machine rapport_execution reprendre_travail reprendre_en_cours valider_travail annuler executer_perimetre executer_essai executer_travail surveiller_travail clore_suivi_interrompu '+
  'catalogue catalogue_agent catalogue_annoter catalogue_favori catalogue_importer image_apercu analyser_image preparer_export lettrage etat zone_utilisable perimetre_gravure plan_atelier apercu controle connaissance feedback_atelier feedback_liste journal essai_releve preparer lancer_simulation ouvrir_panneau_feutre').split(' '));
 const granted = new Set();
 const clients = new Set();
@@ -78,7 +79,7 @@ const isExport=p=>typeof p==='string' && path.dirname(p).toLowerCase()===path.jo
    && /^[a-f0-9]{32}\.(svg|png|json)$/i.test(path.basename(p)) && fs.existsSync(p) && !fs.lstatSync(p).isSymbolicLink();
 const lockFile=path.join(root,'manoeuvre.lock')
 const locked=()=>fs.existsSync(lockFile)
-const motions=new Set(['mesurer_hauteur_a4','executer_perimetre','executer_essai','executer_travail','ouvrir_panneau_feutre','essai_releve'])
+const motions=new Set(['mesurer_hauteur_a4','executer_perimetre','executer_essai','executer_travail','reprendre_en_cours','ouvrir_panneau_feutre','essai_releve'])
 let moving=0
 async function tool(name,args){
   if(motions.has(name)&&locked())throw Error('Atelier désarmé. Vérifie le logement avant de réarmer.')
@@ -104,6 +105,7 @@ async function pick(){
 // Une version commune au HTML et au flux évite les rechargements en boucle.
 function uiVersion(){
   const hash=crypto.createHash('sha256');
+  hash.update(boot);
   for(const name of fs.readdirSync(web).sort()){
     if(!/\.(html|css|m?js|svg|png)$/i.test(name))continue;
     const stat=fs.statSync(path.join(web,name));
@@ -111,7 +113,7 @@ function uiVersion(){
   }
   return hash.digest('hex').slice(0,20);
 }
-let polling=false;
+let polling=false,lastStatus='idle';
 async function tick(){
   if(!clients.size||polling)return;
   polling=true;
@@ -119,6 +121,7 @@ async function tick(){
   try{state=await monitor('surveiller_travail');}
   catch(err){state={status:'stale',stale:true,reason:err.message};}
   finally{polling=false;}
+  lastStatus=state.status||'idle';
   state.disarmed=locked();state.motionPending=moving>0;
   let version='';
   try{version=uiVersion();}catch{} // Remplacement atomique d'un fichier en cours.
@@ -233,7 +236,8 @@ function stop(){
   if(lease)lease.close();
 }
 const clock=setInterval(()=>{
-  if(!silent&&!importsOpen&&!clients.size&&Date.now()-lastSeen>45000)return stop();
+  const jobActive=!['idle','complete','stopped','error','stale'].includes(lastStatus);
+  if(!silent&&!importsOpen&&!jobActive&&!clients.size&&Date.now()-lastSeen>45000)return stop();
   tick();
 },300);
 process.on('SIGINT',stop);

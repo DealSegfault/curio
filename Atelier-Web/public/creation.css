@@ -29,7 +29,7 @@
 .cr-work .cr-tabs button{font-size:13px;border:0;background:transparent}
 .cr-work .cr-tabs button[aria-pressed=true]{background:var(--paper);box-shadow:0 1px 5px #18352d1a}
 #cr-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cr-work .cr-mat{display:grid;place-items:center;min-height:280px;height:clamp(280px,44vh,600px);background-color:#e9ede6;background-image:radial-gradient(#c6d1c9 1px,transparent 1px);background-size:14px 14px;overflow:hidden;border:1px solid #dfe4da;border-radius:9px}
+.cr-work .cr-mat{display:grid;place-items:center;min-height:280px;height:clamp(280px,44vh,600px);background-color:#e9ede6;background-image:radial-gradient(#c6d1c9 1px,transparent 1px);background-size:14px 14px;overflow:hidden;border:1px solid #dfe4da;border-radius:9px;contain:layout paint}
 #cr-board{display:block;height:100%;width:100%;min-height:0;max-height:100%}
 #cr-board rect{stroke-width:1;vector-effect:non-scaling-stroke;fill:none}
 #cr-board .cr-paper{fill:#fff;stroke:#cbd2c8;filter:drop-shadow(0 1px 2px #31483d26)}
@@ -39,8 +39,8 @@
 #cr-board .cr-outside{stroke:#b33915;stroke-width:2}
 #cr-board .cr-outline{stroke:#74958b;stroke-dasharray:2 4}
 #cr-board text{fill:#28584d}
-#cr-note{border-left:3px solid #80b09f;padding:5px 9px;overflow-wrap:anywhere;line-height:1.5}
-#cr-note:empty{display:none}
+#cr-note{border-left:3px solid #80b09f;padding:5px 9px;overflow-wrap:anywhere;line-height:1.5;min-height:calc(1.5em + 10px)}
+#cr-note:empty{visibility:hidden;border-color:transparent}
 #cr-note.cr-error,.cr-work output{color:#9e3f1e;border-color:#bc582e}
 .cr-work summary{font-weight:600;cursor:pointer;padding:9px 0;border-top:1px solid var(--edge)}
 .cr-work details>*+*{margin-top:10px}
@@ -120,7 +120,7 @@
 .cr-paper-settings summary,.cr-exact summary{font-size:13px}
 #paperLabel{display:block;color:#526960;font-weight:400;margin:3px 0 0 16px}
 .cr-work .cr-paper-settings .cr-sub{border:0;padding:0}
-.cr-work .cr-caption{flex-wrap:wrap}
+.cr-work .cr-caption{flex-wrap:wrap;font-variant-numeric:tabular-nums}
 .cr-work .cr-mat{height:clamp(300px,49vh,720px)}
 .cr-work #cr-note{font-size:13px}
 .cr-work .cr-grid img{height:clamp(57px,8vh,92px)}

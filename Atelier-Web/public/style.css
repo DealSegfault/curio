@@ -1,4 +1,5 @@
 *{box-sizing:border-box}
+html{scrollbar-gutter:stable}
 :root{--ink:#193530;--paper:#f7f6f1;--teal:#11675b;--muted:#586965;--line:#d8dfd8;--rust:#a84925;--soft:#e1eee7;--white:#fffefa;font:15px/1.5 "Segoe UI",sans-serif;color:var(--ink);background:var(--paper);accent-color:var(--teal)}
 body,h1,h2,h3,p{margin:0}body{display:grid;grid-template-columns:202px minmax(0,1fr)}
 button,input,select,textarea{font:inherit;color:inherit}button,select,input:not([type=checkbox],[type=range],[type=radio]),textarea{padding:9px 13px;border:1px solid #c8d2cb;border-radius:8px;background:var(--white);max-width:100%}

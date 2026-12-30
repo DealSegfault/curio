@@ -140,4 +140,99 @@ class Pilotage(unittest.TestCase):
                 ReportingRun(lambda:bad_dev).run(plan,lambda:self.fail(),perimeter_only=True)
             self.assertEqual(bad_dev.sent,[])
             self.assertTrue(bad_dev.closed)
+    def test_run_direct_headless_and_cancel(self):
+        import json,panneau_dot
+        from test_pen_job import MockPen,PROFILE
+        root=self.root/"direct_root";data=self.root/"direct_data"
+        root.mkdir();data.mkdir()
+        dbpath=root/"usb.sqlite"
+
+        class JitterPen(MockPen):
+            def write(self,blob):
+                n=super().write(blob)
+                if self.pos==(0,0,10):self.pos=(1,1,10)
+                return n
+
+        job,plan=p.preparer(self.job,"travail")
+        res=panneau_dot.run_direct(job,"travail",plan,factory=lambda:JitterPen(pos=(1,1,10)),root_dir=root,data_dir=data,dbpath=dbpath,audit=False)
+        self.assertEqual(res["status"],"complete")
+        self.assertTrue(res["parked"])
+        self.assertEqual(res["completed"],plan.count)
+        self.assertTrue((root/"parcours-dot.json").exists())
+        self.assertEqual(json.loads((root/"progression-dot.json").read_text("utf8"))["status"],"complete")
+
+        pjob,pplan=p.preparer(self.job,"perimetre")
+        pres=panneau_dot.run_direct(pjob,"perimetre",pplan,factory=lambda:JitterPen(pos=(1,1,10)),root_dir=root,data_dir=data,dbpath=dbpath,audit=False)
+        self.assertEqual(pres["status"],"complete")
+        self.assertEqual(pres["completed"],5)
+
+        class CancellingPen(JitterPen):
+            def write(self,blob):
+                (data/"annuler-panneau").write_text("stop","utf8")
+                return super().write(blob)
+
+        cres=panneau_dot.run_direct(job,"travail",plan,factory=lambda:CancellingPen(pos=(1,1,10)),root_dir=root,data_dir=data,dbpath=dbpath,audit=False)
+        self.assertEqual(cres["status"],"stopped")
+
+        call=m.TOOLS["executer_travail"][1]
+        with patch.object(m,"panneau_operation") as mocked:
+            call(direct=True)
+            mocked.assert_called_once_with("travail",1,direct=True)
+    def test_run_resume_lifts_in_place_and_continues(self):
+        import json,panneau_dot
+        from test_pen_job import MockPen,PROFILE
+        root=self.root/"resume_root";data=self.root/"resume_data"
+        root.mkdir();data.mkdir()
+        dbpath=root/"usb.sqlite"
+        paths=[
+            [(500,500),(900,500)],
+            [(900,500),(900,900)],
+            [(900,900),(500,900)],
+        ]
+        job_id="abc123resume"
+        trace=dict(id=job_id,box=[500,500,900,900],paths=paths)
+        (root/"parcours-dot.json").write_text(json.dumps(trace),"utf8")
+        prog=dict(id=job_id,source="Planche test",operation="travail",total=3,completed=1,elapsed_s=12.5,
+                  eta_s=None,unite="traits",status="error",reason="WinError 995",parked=None,
+                  borne_pas=[500,500,900,900],vitesse=2,pression=1,passes=1,position_pas=[900,700,11],
+                  date=p.time.time(),updated_local="2026-12-30T20:47:51+01:00")
+        (root/"progression-dot.json").write_text(json.dumps(prog),"utf8")
+        snap=p.snapshot(root)
+        self.assertTrue(snap["resumable"])
+
+        class MidStrokePen(MockPen):
+            def write(self,blob):
+                n=super().write(blob)
+                if self.pos==(0,0,10):self.pos=(1,1,10)
+                return n
+
+        dev=MidStrokePen(pos=(700,900,11))
+        with patch("test_pen_job.PROFILE",PROFILE+("!2,1",)):
+            res=panneau_dot.run_resume(
+                dict(id=job_id,start_index=1,vitesse_feutre=2,source="Planche test",elapsed_offset=12.5),
+                factory=lambda:dev,root_dir=root,data_dir=data,dbpath=dbpath,audit=False
+            )
+        self.assertEqual(res["status"],"complete",res.get("reason"))
+        # First command MUST be lift-in-place at (700, 900) BEFORE any XY move or D command!
+        self.assertEqual(dev.sent[0],"M700,900")
+        # Must NOT re-draw path 0 (500,500)->(900,500); only paths[1:] (900,500)->(900,900)->(500,900)
+        self.assertNotIn("M500,500",dev.sent)
+        self.assertIn("!2,1",dev.sent)
+        self.assertEqual(dev.sent[-1],"M0,0")
+        self.assertEqual(res["status"],"complete")
+        self.assertTrue(res["parked"])
+        self.assertEqual(res["completed"],3)
+        self.assertGreaterEqual(res["elapsed_s"],12.5)
+        self.assertFalse(p.snapshot(root)["resumable"])
+
+        # Test reprendre_en_cours MCP tool validates and spawns panneau_dot.py with resume_web=True
+        (root/"progression-dot.json").write_text(json.dumps(prog),"utf8")
+        with patch.object(m,"ROOT",root),patch("detection_curio.presence",return_value={"usb_present":True}),patch.object(m.USB,"enabled",True),patch("subprocess.Popen") as proc,patch.object(m.USB,"cancel"):
+            out=m.TOOLS["reprendre_en_cours"][1](job_id,1)
+            self.assertEqual(out["depuis_trait"],1)
+            self.assertEqual(out["total"],3)
+            payload=json.loads(proc.return_value.stdin.write.call_args.args[0])
+            self.assertTrue(payload["resume_web"])
+            self.assertEqual(payload["start_index"],1)
+            self.assertEqual(payload["vitesse_feutre"],2)
 if __name__=="__main__":unittest.main()

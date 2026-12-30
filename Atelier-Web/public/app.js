@@ -1,15 +1,23 @@
 import {createMediaGuide} from './media-guide.js'
+import {drawLivePath} from './live-plot.js'
 const $=s=>document.querySelector(s), view=$('#view'), actions=$('#actions')
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const token=$('meta[name=csrf-token]').content
-let requests=0
+let requests=0,reloading=false
+function reloadIfIdle(){
+ if(reloading||live?.motionPending||!['idle','complete','stopped','error','stale'].includes(live?.status||'idle'))return false
+ if(!saveWorkspace())return false
+ reloading=true
+ location.reload()
+ return true
+}
 async function post(path,data={}){
  requests++
  try{return await sendRequest(path,data)}finally{requests--}
 }
 async function sendRequest(path,data={}){
  const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':token},body:JSON.stringify(data)})
- if(r.status===403) throw Error('Accès refusé. Recharge la fenêtre de l’atelier.')
+ if(r.status===403){reloadIfIdle();throw Error('Accès refusé. Recharge la fenêtre de l’atelier.')}
  const res=await r.json();if(!res.ok)throw Error(res.error||'Erreur locale');return res.result
 }
 const tool=(name,args={})=>post('tool',{name,arguments:args})
@@ -203,7 +211,7 @@ function monitor(root){
  root.innerHTML=`<div class="runLayout">
  <section class="sheet" id="runVisual"><div class="spread"><h2 id="visualTitle">Aperçu</h2><small id="cursor"></small></div>
  <div id="sheetPreview"></div><div id="plot" hidden><canvas id="path" width="1300" height="1100" aria-label="Progression du dessin"></canvas>
- <small>Gris · prévu　 Vert · tracé confirmé　 Orange · dernière position USB</small></div></section>
+ <small>Gris · prévu　 Noir épais · tracé confirmé　 Croix X/Y · position machine</small></div></section>
  <div class="stack runSide"><section class="monitor" id="runInfo">
  <div class="spread"><small id="liveTime"></small><small id="op"></small></div>
  <h2 id="stage" role="status"></h2><span id="fileName" hidden></span>
@@ -216,9 +224,9 @@ function monitor(root){
  <p id="launchBlocked" role="status" class="wrap" hidden></p>
  <button class="launch" data-op="travail" disabled>Démarrer le dessin</button>
  <div class="row"><button data-op="perimetre" disabled>Périmètre à blanc</button><button data-op="essai" disabled>Essai 3 mm sur chute</button></div>
- <small id="consent">Confirme le montage dans le panneau local, puis le contour avant le tracé.</small>
+ <small id="consent">Lancement direct depuis l’Atelier (contour à blanc puis tracé). Garde l’arrêt physique à portée.</small>
  <button id="prepare">Retour à la création</button></div>
- <p id="incident" role="status" class="wrap"></p><button id="recoverRun" class="primary" hidden>Vérifier après l’interruption</button><button class="danger" id="stop">Demander l’arrêt logiciel</button>
+ <p id="incident" role="status" class="wrap"></p><button id="resumeRun" class="primary" hidden></button><button id="recoverRun" class="primary" hidden>Vérifier après l’interruption</button><button class="danger" id="stop">Demander l’arrêt logiciel</button>
  </div></div>`
  $('#prepare').onclick=()=>navigate('creation')
  const setupOk=media.ready
@@ -249,28 +257,10 @@ function monitor(root){
   if(!trace||lastFrame===frame)return
   lastFrame=frame
   lastCount=d.completed
-  const cv=$('#path'),g=cv.getContext('2d'),[x,y,r,b]=trace.box
+  const cv=$('#path'),g=cv.getContext('2d')
   $('#plot').hidden=false
-  const k=Math.min(1220/Math.max(1,r-x),1020/Math.max(1,b-y))
-  const X=u=>650+(u-(x+r)/2)*k,Y=v=>550+(v-(y+b)/2)*k
-  g.clearRect(0,0,1300,1100)
-  g.lineJoin='round';g.lineCap='round'
-  for(const [a,z,color,width] of [[lastCount,trace.paths.length,'#c7cfc9',2],[0,lastCount,'#11675b',2.2]]){
-   g.beginPath();g.strokeStyle=color;g.lineWidth=width
-   for(let i=a;i<z;i++){const pts=trace.paths[i];if(!pts?.length)continue;g.moveTo(X(pts[0][0]),Y(pts[0][1]));for(const [u,v] of pts)g.lineTo(X(u),Y(v))}
-   g.stroke()
-  }
-  const end=d.position_pas||trace.paths[lastCount-1]?.at(-1)
-  $('#cursor').textContent=d.parked?'Origine':end?'X '+(end[0]/20).toFixed(1)+' · Y '+(end[1]/20).toFixed(1)+' mm':''
-  if(d.parked)return
-  const path=trace.paths[lastCount]
-  if(end?.[2]===11&&path){
-    const i=path.findIndex(([u,v])=>u===end[0]&&v===end[1])
-    if(i>0){g.beginPath();g.strokeStyle='#11675b';g.lineWidth=2.4
-      for(const [u,v] of path.slice(0,i+1))g.lineTo(X(u),Y(v))
-      g.stroke()}
-  }
-  if(end){g.beginPath();g.fillStyle='#be5329';g.arc(X(end[0]),Y(end[1]),13,0,2*Math.PI);g.fill()}
+  const info=drawLivePath(g,trace,d,cv.width,cv.height)
+  $('#cursor').textContent=d.parked?'Origine (0,0)':info.pos?'X '+(info.pos[0]/20).toFixed(1)+' · Y '+(info.pos[1]/20).toFixed(1)+' mm · '+(info.penDown?'Pointe posée':'Pointe relevée'):''
  }
  function paint(){
   if(!root.isConnected)return
@@ -286,14 +276,17 @@ function monitor(root){
     $('#setupChecks').hidden=true
   }
   $('#stop').hidden=!active
+  $('#resumeRun').hidden=!(connected&&!!d.resumable&&!active&&!live?.disarmed)
+  $('#resumeRun').textContent=`Reprendre au trait ${(d.completed||0)+1} / ${d.total||0}`
+  $('#resumeRun').disabled=busy||switching||!!d.motionPending
   $('#recoverRun').hidden=!(connected&&d.stale&&d.id)
   $('#recoverRun').disabled=busy||switching||!!d.motionPending
   $('#incident').hidden=!show&&connected
-  const showPlot=show&&active
+  const showPlot=show&&(active||!!d.resumable)
   $('#sheetPreview').hidden=showPlot
-  $('#visualTitle').textContent=showPlot?(active?'Parcours en direct':'Dernier parcours'):'Planche'
+  $('#visualTitle').textContent=showPlot?(active?'Parcours en direct':'Dernier parcours (interrompu)'):'Planche'
   if(showPlot)plot(d)
-  else $('#plot').hidden=true
+  else{lastFrame='';$('#plot').hidden=true}
   $('#runEstimate').hidden=!estimate||!state.plan||submitted
   const checking=!!media.checking?.()
   $('#refreshMount').hidden=!ready||submitted&&status!=='stale'||!!setupOk()
@@ -309,7 +302,7 @@ function monitor(root){
   $('#unit').textContent=d.operation==='perimetre'?'Étapes confirmées':'Traits confirmés'
   $('#elapsed').textContent=duration(d.elapsed_s);$('#eta').textContent=status==='stale'?'—':duration(d.eta_s)
   $('#parked').textContent=d.parked===true?'Confirmé':'Non confirmé'
-  $('#incident').textContent=d.reason||(['stale','error','stopped'].includes(status)?'Position à contrôler avant tout nouvel essai. Aucune reprise automatique.':'')
+  $('#incident').textContent=d.reason||(status==='waiting'?'Fenêtre « Dot • Curio 2 » ouverte sur le bureau : coche les confirmations dans cette fenêtre pour démarrer.':status==='confirming'?'Contour terminé : confirme le départ du tracé dans la fenêtre « Dot • Curio 2 ».':['stale','error','stopped'].includes(status)?'Position à contrôler avant tout nouvel essai. Aucune reprise automatique.':'')
   const blocked=submitted?'Départ déjà envoyé.'
     :live?.disarmed?'Atelier désarmé. Réarme dans la barre latérale après contrôle physique.'
     :!connected?'Flux local déconnecté. Attends la reconnexion ou recharge la fenêtre.'
@@ -327,6 +320,17 @@ function monitor(root){
  }
  if(ready)media.bind($('#setupChecks'),state.creation,paint,{canPoll})
  repaint=paint;paint()
+ $('#resumeRun').onclick=async()=>{
+  const d=live||{}
+  if(busy||!connected||!d.resumable||!d.id||d.motionPending||d.disarmed)return
+  if(!confirm(`Reprendre le dessin au trait ${(d.completed||0)+1} / ${d.total} ?\n\nVérifie que la feuille n’a pas bougé et que la Curio n’a pas été éteinte. La pointe sera d’abord relevée sur place avant tout déplacement.`))return
+  busy=true;media.stopWaiting();paint()
+  try{
+   await tool('reprendre_en_cours',{id:d.id,depuis_trait:d.completed||0})
+   submitted=true;toast('Reprise du dessin lancée.')
+  }catch(err){toast(err.message)}
+  finally{busy=false;paint()}
+ }
  $('#recoverRun').onclick=async()=>{
   if(busy||!connected||!live?.stale||!live.id||live.motionPending)return
   if(!confirm('Vérifie sur la Curio que le chariot est immobile, au zéro, et que la pointe est relevée. Confirmer ce contrôle pour clôturer le suivi ?'))return
@@ -357,8 +361,8 @@ function monitor(root){
    if(!await media.check()||(media.restored()&&!wasRestored)||(media.raw?.()??'')!==wasRaw||!setupOk())throw Error(media.reason()||'Vérifie le montage.')
    const fresh=await tool('valider_travail',plan)
    if(!root.isConnected||!setupOk()||state.plan!==plan||fresh.points_isoles!==state.validation.points_isoles||!fresh.vitesses_feutre?.includes(state.validation.speed)||!fresh.panneau_disponible||!fresh.empreinte_plan||fresh.empreinte_plan!==state.validation.empreinte_plan||fresh.traits!==state.validation.traits||String(fresh.bornes_mm)!==String(state.validation.bornes_mm)||!state.plan||!connected||!['idle','complete','stopped','error'].includes(live.status))throw Error('État ou plan modifié. Revalide dans Création.')
-   await tool('executer_'+action,{profil:'papier_feutre',vitesse:state.validation.speed,pression:1,passes:1})
-   submitted=true;autoChecked=false;media.reset({newMount:false});toast('Confirme le départ dans le panneau local.')
+   await tool('executer_'+action,{profil:'papier_feutre',vitesse:state.validation.speed,pression:1,passes:1,direct:true})
+   submitted=true;autoChecked=false;media.reset({newMount:false});toast(action==='perimetre'?'Contour à blanc lancé.':'Dessin lancé en direct.')
   }finally{busy=false;paint()}
  }
  $('#refreshMount').onclick=()=>media.prepare({force:true})
@@ -487,7 +491,7 @@ function queueSave(){
 function enableUpdates(){
  const loaded=$('meta[name="ui-version"]')?.content
  if(!loaded||updating)return
- let candidate,stableSince,lastAction=Date.now(),reloading=false
+ let candidate,stableSince,lastAction=Date.now()
  const pointers=new Set()
  const touch=()=>lastAction=Date.now()
  for(const name of ['keydown','input','change','click','compositionend','scroll'])document.addEventListener(name,touch,true)
@@ -497,13 +501,11 @@ function enableUpdates(){
  stream.addEventListener('version',event=>{
   const now=Date.now()
   if(candidate!==event.data){candidate=event.data;stableSince=now;return}
-  if(reloading||loaded===candidate||now-stableSince<1500||now-lastAction<2200)return
-  if(pointers.size||requests||!connected||live?.motionPending||!['idle','complete','stopped','error','stale'].includes(live?.status))return
+  if(reloading||loaded===candidate||now-stableSince<800||now-lastAction<1200)return
+  if(pointers.size||requests||!connected)return
   if($('[data-guiding=true]'))return
   if($('dialog[open], [aria-busy="true"]')||document.activeElement?.matches('input:not([type=range]):not([type=checkbox]),textarea,[contenteditable=true]'))return
-  if(!saveWorkspace())return
-  reloading=true
-  location.reload()
+  reloadIfIdle()
  })
 }
 resumeWorkspace().finally(()=>{
