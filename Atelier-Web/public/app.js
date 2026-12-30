@@ -1,5 +1,6 @@
 import {createMediaGuide} from './media-guide.js'
 import {drawLivePath,createEtaTracker,drawMmPerSec,TRAVEL_MM_S,STROKE_OVERHEAD_S} from './live-plot.js'
+import {formatAgendaDetails} from './agenda-format.js'
 const $=s=>document.querySelector(s), view=$('#view'), actions=$('#actions')
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const token=$('meta[name=csrf-token]').content
@@ -86,7 +87,7 @@ async function agenda(root){
   const list=filter==='pending'?pending:filter==='day'?rows.filter(x=>x.date===day):rows.filter(x=>fold([x.titre,x.type,x.details,x.suite,x.date].join(' ')).includes(fold(query)))
   if(filter==='day')list.sort((a,b)=>Number(b.type==='Bilan')-Number(a.type==='Bilan'))
   $('#day').textContent=filter==='day'?d.toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'}):filter==='pending'?'Étapes à reprendre':'Historique · '+list.length
-  $('#list').innerHTML=list.map((x,i)=>`<details class="event" ${i===0?'open':''}><summary><small>${filter==='day'?esc(x.heure.slice(0,5)||'Bilan'):asDate(x.date).toLocaleDateString('fr-FR',{dateStyle:'short'})}</small><div><span class="tag">${esc(x.type)}</span><b>${esc(x.titre)}</b></div></summary><div class="body"><p>${esc(x.details)}</p>
+  $('#list').innerHTML=list.map((x,i)=>`<details class="event" ${i===0?'open':''}><summary><small>${filter==='day'?esc(x.heure.slice(0,5)||'Bilan'):asDate(x.date).toLocaleDateString('fr-FR',{dateStyle:'short'})}</small><div><span class="tag">${esc(x.type)}</span><b>${esc(x.titre)}</b></div></summary><div class="body">${formatAgendaDetails(x.details,{fichier:x.fichier,preview:ctx.preview})}
   ${x.suite?`<p class="next"><b>${x.termine?'Terminé':'À reprendre'}</b><br>${esc(x.suite)}</p>`:''}
   <div class="row" data-i="${i}">${x.fichier?'<button data-act="open">Rouvrir le dessin</button>':''}<button data-act="note">Ajouter une note</button>${x.suite&&!x.termine?'<button data-act="done">Étape terminée</button>':''}</div></div></details>`).join('')||'<div class="sheet empty">Aucune entrée ici.<br>Choisis un jour marqué ou le dernier jour d’activité.</div>'
   $('#list').onclick=async e=>{const b=e.target.closest('button[data-act]');if(!b)return;const x=list[b.parentNode.dataset.i]
@@ -95,6 +96,7 @@ async function agenda(root){
    if(b.dataset.act==='done'&&confirm('Marquer comme terminé ?\n'+x.suite)){await tool('agenda_terminer',{ref:x.id});await refresh()}}
  }
  async function refresh(){all=await tool('agenda',{imports:true});if(!state.opened){day=all.find(x=>x.type!=='Bibliothèque')?.date||today();state.opened=true}render()}
+ $('#list').addEventListener('error',e=>{if(e.target?.matches?.('img.ev-thumb,img.ev-source'))e.target.hidden=true},true)
  await refresh()
 }
 

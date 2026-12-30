@@ -1029,7 +1029,33 @@ async function main() {
     assert(appSrc.includes("status!=='idle'"), 'app.js must hide stale #runInfo card when status is idle');
   }
 
-  console.log('media-guide tests OK (25 scenarios)');
+  // 26. Agenda details formatter: renders structured metrics/objects instead of raw Composition JSON, escapes XSS, keeps plain notes.
+  {
+    const { formatAgendaDetails } = await import(pathToFileURL(path.join(__dirname, 'public/agenda-format.js')).href);
+    const sample = [
+      'Support largeur mm 150 · Support hauteur mm 150 · Marge mm 10 · Composition {"ecart":5,"objets":[{"id":"c:\\\\users\\\\jemih\\\\pictures\\\\gravures japonaises études oct 2026\\\\dessins et projetrs\\\\sage dans la bibliotheque.jpeg","methode":"equilibre","pointe":0.35,"lissage":0.06,"x":35.2,"y":30,"width":79.7,"rotation":0,"mirror":false}]} · Largeur mm 79.7 · Profil plexi_scotch · Rotation 0 · Miroir False · Geometrie ok True · Traits 591',
+      'Traits 591 → 591 • déplacement à vide 24546 → 1049 mm',
+      'Estimation 00:12:44 → 00:04:54 (modèle 50 mm/s + 0,35 s/trait, hors temps réel)',
+    ].join('\n');
+    const html = formatAgendaDetails(sample);
+    assert(html.includes('<dl class="ev-metrics">'), 'must render semantic dl metrics');
+    assert(html.includes('<ul class="ev-objects"'), 'must render placed objects list');
+    assert(html.includes('Gravure · Plexiglas'), 'must format plexi_scotch profile');
+    assert(html.includes('150 × 150 mm'), 'must combine support dimensions');
+    assert(html.includes('591'), 'must display stroke count');
+    assert(html.includes('−96 %'), 'must compute idle travel gain percentage');
+    assert(html.includes('sage dans la bibliotheque.jpeg'), 'must show short filename');
+    assert(!html.includes('{"ecart"'), 'must not leak raw JSON');
+    assert(!html.toLowerCase().includes('c:\\users'), 'must not leak full filesystem path');
+    assert(html.includes('<details class="ev-more">'), 'must collapse secondary technical details');
+    assert(html.includes('<img class="ev-thumb" src="/api/preview?id='), 'must render object thumbnail from /api/preview');
+    const withFile = formatAgendaDetails('Gravure terminée : 591 traits.', { fichier: 'C:\\dessins\\sage.jpeg' });
+    assert(withFile.includes('<img class="ev-source" src="/api/preview?id='), 'must render source thumbnail when fichier is provided');
+    const xss = formatAgendaDetails('Note simple <script>alert(1)</script>');
+    assert(xss === '<p>Note simple &lt;script&gt;alert(1)&lt;/script&gt;</p>', 'plain text must stay escaped in <p>');
+  }
+
+  console.log('media-guide tests OK (26 scenarios)');
 }
 
 main().catch((err) => {
