@@ -15,12 +15,19 @@ def composer(m,texte,zone,mode):
         if not all(type(v) in (float,int) and math.isfinite(v) for v in (x,y,w)) or not 0<w<=305 or rot not in (0,90,180,270) or type(mirror)!=bool:raise ValueError("Dimensions invalides")
         path=m.source(item["id"])
         groups_source=None
+        lissage=item.get("lissage",0.06)
+        if not isinstance(lissage,(int,float)) or isinstance(lissage,bool) or not math.isfinite(lissage) or not 0<=lissage<=0.5:
+            raise ValueError(f"Motif {i} : lissage invalide (0 à 0,5 mm).")
         if "methode" in item:
             from traces_auto import methods
-            _,options=methods(path,w,item.get("pointe",.35))
+            _,options=methods(path,w,item.get("pointe",.35),lissage)
             if item["methode"] not in options:raise ValueError(f"Motif {i} : actualise le choix du tracé.")
             groups_source=options[item["methode"]][1]
         part=prepare_job(path,mode=mode,width=w,rotation=rot,mirror=mirror,center=(0,0),keep_order=True,source_groups=groups_source)
+        if "methode" not in item and lissage>0:
+            from traces_auto import simplify_paths
+            for block in part["blocs"]:
+                block["paths"]=simplify_paths(block["paths"],lissage)
         a,c,d,e=validate(part,zone["support"])["bounds"]
         span=e-c if rot in (90,270) else d-a
         if span<=0:raise ValueError("Motif sans largeur mesurable")

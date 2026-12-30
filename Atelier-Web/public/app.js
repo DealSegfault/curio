@@ -1,14 +1,14 @@
 import {createMediaGuide} from './media-guide.js'
-import {drawLivePath} from './live-plot.js'
+import {drawLivePath,createEtaTracker,drawMmPerSec,TRAVEL_MM_S,STROKE_OVERHEAD_S} from './live-plot.js'
 const $=s=>document.querySelector(s), view=$('#view'), actions=$('#actions')
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const token=$('meta[name=csrf-token]').content
-let requests=0,reloading=false
+let requests=0,reloading=false,hydrated=false,lastDraftSync=Promise.resolve()
 function reloadIfIdle(){
- if(reloading||live?.motionPending||!['idle','complete','stopped','error','stale'].includes(live?.status||'idle'))return false
+ if(reloading||!hydrated||live?.motionPending||!['idle','complete','stopped','error','stale'].includes(live?.status||'idle'))return false
  if(!saveWorkspace())return false
  reloading=true
- location.reload()
+ Promise.race([lastDraftSync,new Promise(r=>setTimeout(r,450))]).finally(()=>location.reload())
  return true
 }
 async function post(path,data={}){
@@ -26,8 +26,8 @@ function toast(text){const node=$('#toast');node.textContent=text;node.hidden=fa
 window.addEventListener('unhandledrejection',e=>toast(e.reason?.message||'Connexion locale perdue'))
 const media=createMediaGuide(tool)
 let current,cleanup,live,connected=false,usbPresent=null,lastLive=0
-const canPollMedia=()=>connected&&usbPresent!==false&&!live?.disarmed&&['idle','complete','stopped','error'].includes(live?.status)
-const state={},ctx={media,canPoll:canPollMedia,onLive:fn=>{repaint=fn},tool,cut:args=>post("cut-preview",args),traces:args=>post("traces",args),toast,navigate,state,importFiles:()=>post('import'),preview:id=>'/api/preview?id='+encodeURIComponent(id)}
+const canPollMedia=()=>connected&&usbPresent!==false&&['idle','complete','stopped','error'].includes(live?.status)
+const state={},ctx={media,canPoll:canPollMedia,onLive:fn=>{repaint=fn},save:()=>queueSave(),tool,cut:args=>post("cut-preview",args),traces:args=>post("traces",args),toast,navigate,state,importFiles:()=>post('import'),preview:id=>'/api/preview?id='+encodeURIComponent(id)}
 const pages={
  agenda:['Agenda','Carnet de bord','M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4 M8 14h2 M14 14h2 M8 17h2'],
  creation:['Création','Création','M3 21l5-1 13-13-4-4L4 16z M14 6l4 4 M4 16l4 4'],
@@ -45,7 +45,7 @@ async function navigate(k){
  actions.replaceChildren();let root=document.createElement('div');view.replaceChildren(root);window.scrollTo(0,0)
  if(k==='agenda')await agenda(root)
  if(k==='essais')settings(root)
- if(k==='suivi')monitor(root)
+ if(k==='suivi'){const off=monitor(root);if(typeof off==='function')cleanup=off}
  if(k==='creation'){const mod=await import('./creation.js');if(current===k){const off=await mod.mount(root,ctx);if(typeof off==='function'){if(current===k)cleanup=off;else off()}}}
 }
 $('#legacy').onclick=async()=>{if(confirm('Ouvrir les outils historiques dans une fenêtre séparée ? Ne connecte pas deux pilotes simultanément.'))await post('legacy')}
@@ -101,7 +101,9 @@ async function agenda(root){
 const draft={mode:'dessin',matiere:'',outil:'',fixation:'',pression:1,vitesse:1,passes:1,profondeur:1,note:'',commentaire:'',conforme:'',hauteur_declaree:false,avant:'',apres:''}
 function settings(root){
  const d=draft,profile=()=>({mode:d.mode,matiere:d.matiere.trim(),outil:d.outil.trim(),fixation:d.fixation.trim()})
- const fields=[['matiere','Matériau et épaisseur','Papier 180 g/m²'],['outil','Outil','Feutre'],['fixation','Fixation','Adhérence électrostatique']]
+ const fields=d.mode==='gravure'
+  ?[['matiere','Matériau et épaisseur','Plexiglas 2 mm'],['outil','Outil','Pointe de gravure'],['fixation','Fixation','Bac de récupération + ruban']]
+  :[['matiere','Matériau et épaisseur','Papier 180 g/m²'],['outil','Outil','Feutre'],['fixation','Fixation','Adhérence électrostatique']]
  const scales=[['pression','Force',33],['vitesse','Vitesse',30],['passes','Passes',10],['profondeur','Cran AutoBlade',10]]
  root.className='stack'
  root.innerHTML=`<section class="sheet fields"><label>Mode<select id="mode"><option value="dessin">Dessin</option><option value="gravure">Gravure</option><option value="decoupe">Découpe</option></select></label>${fields.map(([id,n,h])=>`<label>${n}<input id="${id}" placeholder="${h}" maxlength="100" value="${esc(d[id])}"></label>`).join('')}</section>
@@ -206,68 +208,342 @@ const duration=s=>s==null?'—':[Math.floor(s/3600),Math.floor(s/60)%60,Math.flo
 let repaint=()=>{}
 function monitor(root){
  root.className='stack'
- actions.innerHTML='<button id="recent">Historique des travaux</button>'
+ actions.innerHTML='<button id="releaseMachine" type="button" class="primary">Libérer la machine (remonter outils 1 &amp; 2 · 0,0 · électrostatique OFF)</button><button id="recent">Historique des travaux</button>'
+ $('#releaseMachine').onclick=runReleaseMachine
  $('#recent').onclick=()=>{filter='all';query='';navigate('agenda')}
  root.innerHTML=`<div class="runLayout">
  <section class="sheet" id="runVisual"><div class="spread"><h2 id="visualTitle">Aperçu</h2><small id="cursor"></small></div>
- <div id="sheetPreview"></div><div id="plot" hidden><canvas id="path" width="1300" height="1100" aria-label="Progression du dessin"></canvas>
- <small>Gris · prévu　 Noir épais · tracé confirmé　 Croix X/Y · position machine</small></div></section>
+ <div id="sheetPreview"></div><div id="plot" hidden>
+ <div class="plotBar" role="toolbar" aria-label="Zoom et suivi du parcours">
+ <button type="button" data-zoom="out" aria-label="Zoom arrière">−</button>
+ <span id="zoomPct">100 %</span>
+ <button type="button" data-zoom="in" aria-label="Zoom avant">+</button>
+ <button type="button" data-zoom="reset">Tout voir</button>
+ <button type="button" id="followHead" aria-pressed="false">Suivre la tête</button>
+ </div>
+ <canvas id="path" width="1300" height="1100" aria-label="Progression du dessin"></canvas>
+ <small>Gris · prévu　 Noir épais · tracé confirmé　 Croix X/Y · position machine　 Molette / glisser pour zoomer et se déplacer</small></div></section>
  <div class="stack runSide"><section class="monitor" id="runInfo">
  <div class="spread"><small id="liveTime"></small><small id="op"></small></div>
  <h2 id="stage" role="status"></h2><span id="fileName" hidden></span>
  <div class="row"><strong id="percent"></strong><progress id="bar" max="100" aria-label="Progression"></progress></div>
- <div class="stats"><div><small id="unit"></small><b id="count"></b></div><div><small>Temps écoulé</small><b id="elapsed"></b></div><div><small>Reste estimé</small><b id="eta"></b></div><div><small>Retour au zéro</small><b id="parked"></b></div></div></section>
+ <div class="stats"><div><small id="unit"></small><b id="count"></b></div><div><small>Temps écoulé</small><b id="elapsed"></b></div><div><small>Reste estimé</small><b id="eta"></b></div><div><small>Retour au zéro</small><b id="parked"></b></div></div>
+ <div id="liveSpeed" class="liveSpeed" hidden><div class="spread"><small>Vitesse en direct (au trait suivant)</small><b id="liveSpeedVal">1</b></div><input id="liveSpeedRange" type="range" min="1" max="10" step="1" value="1" aria-label="Vitesse en direct"></div></section>
  <div id="runPlan" class="sheet stack"><div id="chosen"></div><div id="setupChecks"></div>
- <button id="refreshMount">Vérifier le montage</button>
+ <div class="row" id="mountActions"><button id="refreshMount" class="primary">Vérifier le montage</button><button id="recheckMount" type="button">Revérifier</button></div>
  <section id="runEstimate" class="drawingEstimate" aria-label="Estimation du dessin" hidden>
  <div><strong>Temps estimé du dessin</strong><small>Hors préparation et confirmations</small></div><b></b></section>
+ <section id="gravSettings" class="gravSettings" aria-label="Réglages de gravure" hidden>
+ <div class="gravHead"><strong>Réglages de gravure</strong><small>Modifiables avant démarrage</small></div>
+ <div class="gravGrid">
+ <label for="gravSpeed"><span>Vitesse</span><b id="gravSpeedVal">1</b><input id="gravSpeed" type="range" min="1" max="10" step="1" value="1"></label>
+ <label for="gravForce"><span>Pression</span><b id="gravForceVal">1</b><input id="gravForce" type="range" min="1" max="33" step="1" value="1"></label>
+ <label for="gravPasses"><span>Passes</span><b id="gravPassesVal">1</b><input id="gravPasses" type="range" min="1" max="10" step="1" value="1"></label>
+ <label for="gravDepth"><span>Profondeur</span><b id="gravDepthVal">Manuelle</b><input id="gravDepth" type="range" min="0" max="10" step="1" value="0"></label>
+ </div>
+ <small class="gravNote">Profondeur 0 = réglage manuel sur l’outil (sans commande AutoBlade).</small>
+ </section>
+ <label class="adaptiveOpt" id="adaptiveSpeedBox" hidden><input id="adaptiveSpeed" type="checkbox"><span><b>Vitesse adaptative</b><small>Accélère sur les traits longs/droits, ralentit sur les détails et courbes (désactivé par défaut).</small></span></label>
  <p id="launchBlocked" role="status" class="wrap" hidden></p>
  <button class="launch" data-op="travail" disabled>Démarrer le dessin</button>
  <div class="row"><button data-op="perimetre" disabled>Périmètre à blanc</button><button data-op="essai" disabled>Essai 3 mm sur chute</button></div>
  <small id="consent">Lancement direct depuis l’Atelier (contour à blanc puis tracé). Garde l’arrêt physique à portée.</small>
  <button id="prepare">Retour à la création</button></div>
- <p id="incident" role="status" class="wrap"></p><button id="resumeRun" class="primary" hidden></button><button id="recoverRun" class="primary" hidden>Vérifier après l’interruption</button><button class="danger" id="stop">Demander l’arrêt logiciel</button>
+ <p id="incident" role="status" class="wrap"></p><button id="resumeRun" class="primary" hidden></button><button id="recoverRun" class="primary" hidden>Vérifier après l’interruption</button><button id="pauseRun" type="button" hidden>Mettre en pause (entre deux traits)</button><button class="danger" id="stop">Demander l’arrêt logiciel</button>
  </div></div>`
  $('#prepare').onclick=()=>navigate('creation')
  const setupOk=media.ready
- const plan=state.plan,ready=!!(plan&&state.validation?.panneau_disponible)
- const estimate=ready?state.validation.drawingDuration:''
- $('#runEstimate b').textContent=estimate||''
+ const plan=state.plan
+ const isGravure=plan?.profil==='plexi_scotch'
+ const canLaunch=!!(plan&&state.validation?.panneau_disponible&&!isGravure)
+ const canGravure=!!(plan&&isGravure&&state.validation?.gravure_disponible)
+ const canPerimeter=canLaunch||!!(plan&&isGravure&&state.validation?.perimetre_disponible)
+ const ready=canLaunch||!!(plan&&isGravure&&state.validation?.geometrie_ok)
+ const estimate=canLaunch?state.validation.drawingDuration:''
+ const gs=(state.creation??={})
+ gs.gravSpeed??=1;gs.gravForce??=1;gs.gravPasses??=1;gs.gravDepth??=0;gs.adaptiveSpeed??=false
+ const adaptiveEl=$('#adaptiveSpeed')
+ adaptiveEl.checked=!!gs.adaptiveSpeed
+ adaptiveEl.onchange=e=>{gs.adaptiveSpeed=!!e.target.checked;saveWorkspace()}
+ const clampInt=(v,min,max,def)=>{const n=Math.round(Number(v));return Number.isFinite(n)?Math.max(min,Math.min(max,n)):def}
+ const readGrav=()=>{
+  const v=clampInt(gs.gravSpeed,1,10,1)
+  const p=clampInt(gs.gravForce,1,33,1)
+  const pa=clampInt(gs.gravPasses,1,10,1)
+  const d=clampInt(gs.gravDepth,0,10,0)
+  return {vitesse:v,pression:p,passes:pa,profondeur:d}
+ }
+ const estimateGravure=(val,gr)=>{
+  const {encre_mm,vide_mm}=val?.mesures?.apres??{}
+  const traits=val?.traits??val?.mesures?.apres?.traits
+  if(![encre_mm,vide_mm,traits].every(Number.isFinite))return ''
+  const seconds=Math.max(1,Math.round((encre_mm/drawMmPerSec(gr.vitesse)+vide_mm/TRAVEL_MM_S+STROKE_OVERHEAD_S*traits)*gr.passes))
+  return duration(seconds)
+ }
+ let currentEstimate=estimate
+ const updateEstimate=()=>{
+  const el=$('#runEstimate')
+  const title=el.querySelector('strong')
+  const sub=el.querySelector('small')
+  const valEl=el.querySelector('b')
+  if(isGravure&&ready){
+   const gr=readGrav()
+   const d=estimateGravure(state.validation,gr)
+   const {encre_mm}=state.validation?.mesures?.apres??{}
+   const traits=state.validation?.traits??state.validation?.mesures?.apres?.traits
+   const gain=state.validation?.mesures?.gain_vide_pct
+   title.textContent='Temps estimé de la gravure'
+   if(Number.isFinite(traits)&&Number.isFinite(encre_mm)){
+    const totalTraits=traits*gr.passes
+    const meters=(encre_mm*gr.passes/1000).toLocaleString('fr-FR',{maximumFractionDigits:2})
+    const gainTxt=Number.isFinite(gain)?` · −${Math.round(gain)} % à vide`:''
+    sub.textContent=`${totalTraits} traits (${gr.passes} × ${traits}) · ${meters} m gravé${gainTxt}`
+   }else{
+    sub.textContent='Hors préparation et confirmations'
+   }
+   currentEstimate=d||''
+   valEl.textContent=currentEstimate
+   return
+  }
+  title.textContent='Temps estimé du dessin'
+  const traits=state.validation?.traits
+  const gain=state.validation?.mesures?.gain_vide_pct
+  if(Number.isFinite(traits)){
+   const gainTxt=Number.isFinite(gain)?` · −${Math.round(gain)} % à vide`:''
+   sub.textContent=`${traits} traits${gainTxt} · Hors préparation`
+  }else{
+   sub.textContent='Hors préparation et confirmations'
+  }
+  currentEstimate=estimate||''
+  valEl.textContent=currentEstimate
+ }
+ const updateChosen=()=>{
+  const gr=readGrav()
+  const depthText=gr.profondeur>0?`Cran ${gr.profondeur}`:'Manuelle'
+  $('#chosen').innerHTML=isGravure&&ready?`<b class="wrap">${esc(state.source?.nom||plan.id)}</b><p>Gravure · plexiglas · ${esc(state.validation.traits??'—')} traits · ${state.validation.objets?.length||1} motifs · ${plan.support_largeur_mm} × ${plan.support_hauteur_mm} mm · V${gr.vitesse} · P${gr.pression} · ${gr.passes} passe(s) · Prof. ${depthText}</p>`:ready?`<b class="wrap">${esc(state.source?.nom||plan.id)}</b><p>Vitesse ${state.validation.speed} · ${state.validation.traits} traits · ${state.validation.objets?.length||1} motifs · ${plan.support_largeur_mm} × ${plan.support_hauteur_mm} mm</p>`:'Valide un plan dans Création pour vérifier le montage et lancer le périmètre ou le tracé.'
+  updateEstimate()
+ }
+ const gravInputs={
+  gravSpeed:{el:$('#gravSpeed'),val:$('#gravSpeedVal'),fmt:v=>String(v)},
+  gravForce:{el:$('#gravForce'),val:$('#gravForceVal'),fmt:v=>String(v)},
+  gravPasses:{el:$('#gravPasses'),val:$('#gravPassesVal'),fmt:v=>String(v)},
+  gravDepth:{el:$('#gravDepth'),val:$('#gravDepthVal'),fmt:v=>v>0?'Cran '+v:'Manuelle'},
+ }
+ const syncGravUI=()=>{
+  const gr=readGrav()
+  gravInputs.gravSpeed.el.value=String(gr.vitesse);gravInputs.gravSpeed.val.textContent=gravInputs.gravSpeed.fmt(gr.vitesse)
+  gravInputs.gravForce.el.value=String(gr.pression);gravInputs.gravForce.val.textContent=gravInputs.gravForce.fmt(gr.pression)
+  gravInputs.gravPasses.el.value=String(gr.passes);gravInputs.gravPasses.val.textContent=gravInputs.gravPasses.fmt(gr.passes)
+  gravInputs.gravDepth.el.value=String(gr.profondeur);gravInputs.gravDepth.val.textContent=gravInputs.gravDepth.fmt(gr.profondeur)
+  updateChosen()
+ }
+ for(const [k,cfg] of Object.entries(gravInputs)){
+  cfg.el.oninput=e=>{
+   gs[k]=Number(e.target.value)
+   cfg.val.textContent=cfg.fmt(gs[k])
+   updateChosen()
+   saveWorkspace()
+  }
+ }
  $('#setupChecks').hidden=!ready
- $('#chosen').innerHTML=ready?`<b class="wrap">${esc(state.source?.nom||plan.id)}</b><p>Vitesse ${state.validation.speed} · ${state.validation.traits} traits · ${state.validation.objets?.length||1} motifs · ${plan.support_largeur_mm} × ${plan.support_hauteur_mm} mm</p>`:'Valide un plan feutre dans Création avec la Curio connectée en USB.'
+ syncGravUI()
  const initialId=live?.id
  if(ready&&state.preview){
    const svg=state.preview.cloneNode(true)
    svg.querySelectorAll('rect:not(.cr-paper):not(.cr-zone),circle,text').forEach(n=>n.remove())
    $('#sheetPreview').append(svg)
  }else $('#sheetPreview').textContent='Sélectionne un dessin et vérifie le plan dans Création.'
- let busy=false,trace=null,seen='',lastCount=-1,lastFrame='',submitted=false,autoChecked=false
+ let busy=false,trace=null,seen='',lastCount=-1,lastFrame='',submitted=false,autoChecked=false,etaTracker=null,lastLiveData=null,lastReleasedId=''
+ const cam={zoom:1,panX:0,panY:0,targetPanX:0,targetPanY:0,follow:false}
+ const anim={cur:null,target:null,lastT:0,raf:0,pathIdx:-1,ptIdx:-1,targetPtIdx:-1}
+ const cv=$('#path'),g=cv.getContext('2d')
+ const clampPan=()=>{
+  const maxX=cv.width*(cam.zoom-1)/2+160
+  const maxY=cv.height*(cam.zoom-1)/2+160
+  cam.panX=Math.max(-maxX,Math.min(maxX,cam.panX))
+  cam.panY=Math.max(-maxY,Math.min(maxY,cam.panY))
+  cam.targetPanX=Math.max(-maxX,Math.min(maxX,cam.targetPanX))
+  cam.targetPanY=Math.max(-maxY,Math.min(maxY,cam.targetPanY))
+ }
+ const syncZoomUI=()=>{
+  $('#zoomPct').textContent=Math.round(cam.zoom*100)+' %'
+  $('#followHead').setAttribute('aria-pressed',String(cam.follow))
+ }
+ const startAnim=()=>{
+  if(anim.raf||!trace||!root.isConnected)return
+  anim.lastT=performance.now()
+  anim.raf=requestAnimationFrame(renderFrame)
+ }
+ const renderFrame=now=>{
+  anim.raf=0
+  if(!root.isConnected||!trace||!lastLiveData)return
+  const dt=Math.min(0.08,Math.max(0.001,(now-anim.lastT)/1000||0.016))
+  anim.lastT=now
+  let moving=false
+  if(anim.target){
+   if(!anim.cur||anim.cur.length!==3){
+    anim.cur=anim.target.slice()
+    anim.ptIdx=anim.targetPtIdx
+   }else{
+    const sameStroke=anim.pathIdx===(lastLiveData.completed||0)&&anim.target[2]===11&&anim.cur[2]===11&&anim.targetPtIdx>=0&&anim.ptIdx>=0
+    if(sameStroke){
+     const dIdx=anim.targetPtIdx-anim.ptIdx
+     if(Math.abs(dIdx)>0.02){
+      anim.ptIdx+=dIdx*(1-Math.exp(-10*dt))
+      const path=trace.paths[anim.pathIdx]
+      if(path?.length){
+       const w=Math.max(0,Math.min(path.length-1,Math.floor(anim.ptIdx)))
+       const f=Math.max(0,Math.min(1,anim.ptIdx-w))
+       const a=path[w],b=path[Math.min(path.length-1,w+1)]
+       anim.cur=[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,11]
+      }
+      moving=true
+     }else{
+      anim.ptIdx=anim.targetPtIdx
+      anim.cur=anim.target.slice()
+     }
+    }else{
+     const dx=anim.target[0]-anim.cur[0],dy=anim.target[1]-anim.cur[1]
+     if(Math.hypot(dx,dy)>0.8){
+      const k=1-Math.exp(-12*dt)
+      anim.cur=[anim.cur[0]+dx*k,anim.cur[1]+dy*k,anim.target[2]]
+      moving=true
+     }else{
+      anim.cur=anim.target.slice()
+     }
+     anim.ptIdx=anim.targetPtIdx
+    }
+   }
+  }
+  const [bx,by,br,bb]=trace.box
+  const k0=Math.min((cv.width-112)/Math.max(1,br-bx),(cv.height-112)/Math.max(1,bb-by))
+  const X0=u=>cv.width/2+(u-(bx+br)/2)*k0
+  const Y0=v=>cv.height/2+(v-(by+bb)/2)*k0
+  if(cam.follow&&anim.cur){
+   cam.targetPanX=-(X0(anim.cur[0])-cv.width/2)*cam.zoom
+   cam.targetPanY=-(Y0(anim.cur[1])-cv.height/2)*cam.zoom
+  }
+  clampPan()
+  const pdx=cam.targetPanX-cam.panX,pdy=cam.targetPanY-cam.panY
+  if(Math.hypot(pdx,pdy)>0.5){
+   const kp=1-Math.exp(-7*dt)
+   cam.panX+=pdx*kp;cam.panY+=pdy*kp
+   moving=true
+  }else{
+   cam.panX=cam.targetPanX;cam.panY=cam.targetPanY
+  }
+  clampPan()
+  const info=drawLivePath(g,trace,lastLiveData,cv.width,cv.height,{view:cam,pos:anim.cur,partialIndex:anim.ptIdx})
+  $('#cursor').textContent=lastLiveData.parked?'Origine (0,0)':info.pos?'X '+(info.pos[0]/20).toFixed(1)+' · Y '+(info.pos[1]/20).toFixed(1)+' mm · '+(info.penDown?'Pointe posée':'Pointe relevée'):''
+  if(moving)anim.raf=requestAnimationFrame(renderFrame)
+ }
+ const setZoom=(nextZoom,cx=cv.width/2,cy=cv.height/2)=>{
+  const z=Math.max(1,Math.min(12,nextZoom))
+  const ratio=z/cam.zoom
+  cam.panX=(cx-cv.width/2)-(cx-cv.width/2-cam.panX)*ratio
+  cam.panY=(cy-cv.height/2)-(cy-cv.height/2-cam.panY)*ratio
+  cam.zoom=z
+  if(z===1&&!cam.follow){cam.panX=0;cam.panY=0}
+  cam.targetPanX=cam.panX;cam.targetPanY=cam.panY
+  clampPan();syncZoomUI();startAnim()
+ }
+ const cvPoint=e=>{
+  const rect=cv.getBoundingClientRect()
+  const s=Math.min(rect.width/cv.width,rect.height/cv.height)||1
+  const ox=(rect.width-cv.width*s)/2,oy=(rect.height-cv.height*s)/2
+  return [(e.clientX-rect.left-ox)/s,(e.clientY-rect.top-oy)/s,s]
+ }
+ root.querySelectorAll('[data-zoom]').forEach(b=>b.onclick=()=>{
+  const act=b.dataset.zoom
+  if(act==='in')setZoom(cam.zoom*1.4)
+  else if(act==='out')setZoom(cam.zoom/1.4)
+  else{cam.zoom=1;cam.panX=cam.panY=cam.targetPanX=cam.targetPanY=0;cam.follow=false;syncZoomUI();startAnim()}
+ })
+ $('#followHead').onclick=()=>{
+  cam.follow=!cam.follow
+  if(cam.follow&&cam.zoom<2)cam.zoom=3.5
+  syncZoomUI();startAnim()
+ }
+ cv.ondblclick=()=>{cam.zoom=1;cam.panX=cam.panY=cam.targetPanX=cam.targetPanY=0;cam.follow=false;syncZoomUI();startAnim()}
+ cv.addEventListener('wheel',e=>{
+  if(!trace)return
+  e.preventDefault()
+  const [cx,cy]=cvPoint(e)
+  setZoom(cam.zoom*(e.deltaY<0?1.25:0.8),cx,cy)
+ },{passive:false})
+ let panDrag=null
+ cv.onpointerdown=e=>{
+  if(!trace||e.button!==0)return
+  const [cx,cy,s]=cvPoint(e)
+  panDrag={id:e.pointerId,cx,cy,s,panX:cam.panX,panY:cam.panY}
+  cv.setPointerCapture(e.pointerId)
+  cv.classList.add('dragging')
+ }
+ cv.onpointermove=e=>{
+  if(!panDrag||panDrag.id!==e.pointerId)return
+  const [cx,cy]=cvPoint(e)
+  cam.follow=false
+  cam.panX=cam.targetPanX=panDrag.panX+(cx-panDrag.cx)
+  cam.panY=cam.targetPanY=panDrag.panY+(cy-panDrag.cy)
+  clampPan();syncZoomUI();startAnim()
+ }
+ cv.onlostpointercapture=cv.onpointercancel=cv.onpointerup=e=>{
+  if(panDrag?.id===e.pointerId){panDrag=null;cv.classList.remove('dragging')}
+ }
+ let speedDragging=false
+ const liveSpeedRange=$('#liveSpeedRange'),liveSpeedVal=$('#liveSpeedVal')
+ liveSpeedRange.onpointerdown=()=>{speedDragging=true}
+ liveSpeedRange.onpointerup=liveSpeedRange.onpointercancel=()=>{speedDragging=false}
+ liveSpeedRange.oninput=e=>{liveSpeedVal.textContent=e.target.value}
+ liveSpeedRange.onchange=async e=>{
+  speedDragging=false
+  const v=Number(e.target.value)
+  try{
+   await tool('changer_vitesse',{vitesse:v})
+   toast('Vitesse '+v+' demandée pour le prochain trait.')
+  }catch(err){
+   toast(err.message||'Changement de vitesse indisponible sur le travail en cours.')
+  }
+ }
  const canPoll=()=>root.isConnected&&canPollMedia()&&!busy&&!submitted
  async function plot(d){
   if(!d.id||!root.isConnected)return
   if(d.id!==seen){
-   const id=seen=d.id;trace=null;lastCount=-1;$('#plot').hidden=true
+   const id=seen=d.id;trace=null;etaTracker=null;lastCount=-1;lastFrame='';$('#plot').hidden=true
+   cam.zoom=1;cam.panX=cam.panY=cam.targetPanX=cam.targetPanY=0;cam.follow=false;syncZoomUI()
+   anim.cur=anim.target=null;anim.pathIdx=-1;anim.ptIdx=anim.targetPtIdx=-1
    try{const r=await fetch('/api/trace?id='+encodeURIComponent(id))
     const next=await r.json();if(!root.isConnected||id!==seen)return
     if(!next){seen='';return}
     trace=next
+    etaTracker=createEtaTracker(trace,d.vitesse||1)
    }catch{seen='';return}
   }
-  const frame=[d.id,d.completed,d.position_pas,d.status].join(':')
+  const frame=[d.id,d.completed,d.position_pas,d.status,d.parked].join(':')
   if(!trace||lastFrame===frame)return
   lastFrame=frame
   lastCount=d.completed
-  const cv=$('#path'),g=cv.getContext('2d')
+  lastLiveData=d
   $('#plot').hidden=false
-  const info=drawLivePath(g,trace,d,cv.width,cv.height)
-  $('#cursor').textContent=d.parked?'Origine (0,0)':info.pos?'X '+(info.pos[0]/20).toFixed(1)+' · Y '+(info.pos[1]/20).toFixed(1)+' mm · '+(info.penDown?'Pointe posée':'Pointe relevée'):''
+  const target=d.position_pas||(d.parked?[0,0,10]:trace.paths[Math.max(0,(d.completed||0)-1)]?.at(-1))
+  let tIdx=-1
+  if(target?.[2]===11&&trace.paths[d.completed||0]?.length>1){
+   tIdx=trace.paths[d.completed||0].findIndex(([u,v],i)=>i>0&&u===target[0]&&v===target[1])
+  }
+  if(anim.pathIdx!==(d.completed||0)){
+   anim.pathIdx=d.completed||0
+   anim.ptIdx=tIdx>=0?0:-1
+  }
+  anim.targetPtIdx=tIdx
+  anim.target=target?target.slice():null
+  startAnim()
  }
  function paint(){
   if(!root.isConnected)return
   const d=live||{}, status=connected&&!d.stale?d.status:'stale', total=d.total||0, pct=total?Math.min(100,(d.completed||0)*100/total):0
   const active=!['idle','complete','stopped','error','stale'].includes(status)
   if(submitted&&d.id!==initialId&&!active&&!d.motionPending)submitted=false
-  const show=(!!d.id&&(active||d.stale||(submitted&&d.id!==initialId)||!ready))||(d.stale&&!d.id)
+  const show=(!!d.id&&status!=='idle'&&(active||d.stale||(submitted&&d.id!==initialId)||!ready))||(d.stale&&!d.id)
   $('#runInfo').hidden=!show
   $('#runPlan').hidden=active||submitted
   if(submitted&&!active&&d.id!==initialId){
@@ -275,45 +551,82 @@ function monitor(root){
     $('#chosen').textContent='Parcours terminé ou interrompu. Revérifie le plan avant un nouveau départ.'
     $('#setupChecks').hidden=true
   }
+  if(status==='complete'&&d.released===true&&d.id&&d.id!==lastReleasedId){
+    lastReleasedId=d.id
+    media.reset({newMount:false})
+    submitted=false
+  }
   $('#stop').hidden=!active
-  $('#resumeRun').hidden=!(connected&&!!d.resumable&&!active&&!live?.disarmed)
+  $('#resumeRun').hidden=!(connected&&!!d.resumable&&!active)
   $('#resumeRun').textContent=`Reprendre au trait ${(d.completed||0)+1} / ${d.total||0}`
-  $('#resumeRun').disabled=busy||switching||!!d.motionPending
+  $('#resumeRun').disabled=busy||!!d.motionPending
+  syncReleaseButtons()
   $('#recoverRun').hidden=!(connected&&d.stale&&d.id)
-  $('#recoverRun').disabled=busy||switching||!!d.motionPending
+  $('#recoverRun').disabled=busy||!!d.motionPending
   $('#incident').hidden=!show&&connected
   const showPlot=show&&(active||!!d.resumable)
   $('#sheetPreview').hidden=showPlot
   $('#visualTitle').textContent=showPlot?(active?'Parcours en direct':'Dernier parcours (interrompu)'):'Planche'
   if(showPlot)plot(d)
   else{lastFrame='';$('#plot').hidden=true}
-  $('#runEstimate').hidden=!estimate||!state.plan||submitted
+  $('#runEstimate').hidden=!currentEstimate||!(canLaunch||isGravure&&ready)||submitted
   const checking=!!media.checking?.()
-  $('#refreshMount').hidden=!ready||submitted&&status!=='stale'||!!setupOk()
+  const showMountActions=ready&&!(submitted&&status!=='stale')
+  $('#mountActions').hidden=!showMountActions
+  $('#refreshMount').hidden=!showMountActions||!!setupOk()
   $('#refreshMount').disabled=busy||checking
-  $('#refreshMount').textContent=checking?'Vérification…':'Vérifier le montage'
-  for(const n of root.querySelectorAll('[data-op],#consent'))n.hidden=!ready||submitted&&status!=='stale'
+  $('#refreshMount').textContent=checking?(isGravure?'Mesure en cours…':'Vérification…'):(isGravure?'Vérifier le montage (mesure hauteur)':'Vérifier le montage')
+  $('#recheckMount').hidden=!showMountActions
+  $('#recheckMount').disabled=busy||checking
+  $('#recheckMount').textContent=checking?(isGravure?'Mesure en cours…':'Vérification…'):(isGravure?'Revérifier (nouvelle mesure)':'Revérifier')
+  $('#gravSettings').hidden=!(isGravure&&ready&&!(submitted&&status!=='stale'))
+  $('#adaptiveSpeedBox').hidden=!(ready&&!(submitted&&status!=='stale'))
+  for(const n of root.querySelectorAll('[data-op],#consent')){
+   if(n.dataset?.op==='perimetre')n.hidden=!canPerimeter||submitted&&status!=='stale'
+   else if(n.dataset?.op==='travail'||n.dataset?.op==='essai')n.hidden=!(canLaunch||canGravure||isGravure&&ready)||submitted&&status!=='stale'
+   else n.hidden=!(canLaunch||canGravure)||submitted&&status!=='stale'
+  }
+  $('.launch').textContent=isGravure?'Démarrer la gravure':'Démarrer le dessin'
   $('#stage').textContent=stages[status]||'En attente'
   $('#liveTime').textContent=connected?'Flux local connecté'+(d.updated_local?' · dernier signal du panneau '+new Date(d.updated_local).toLocaleString('fr-FR'):''):'Flux local indisponible'
-  $('#op').textContent=op[d.operation]||''
+  const opBase=d.profil==='plexi_scotch'&&d.operation==='travail'?'Gravure':(op[d.operation]||'')
+  const opParams=d.profil==='plexi_scotch'&&d.operation==='travail'
+   ?` · V${d.vitesse||1} · P${d.pression||1} · ${d.passes||1}p`+(d.profondeur>0?` · Prof.${d.profondeur}`:'')
+   :(d.vitesse?' · Vitesse '+d.vitesse:'')
+  $('#op').textContent=opBase+opParams
   $('#fileName').textContent=(d.source||'').split(/[\\/]/).pop()
   $('#percent').textContent=total?pct.toLocaleString('fr-FR',{maximumFractionDigits:1})+' %':'—'
   $('#bar').value=pct;$('#count').textContent=total?(d.completed??0)+' / '+total:'—'
   $('#unit').textContent=d.operation==='perimetre'?'Étapes confirmées':'Traits confirmés'
-  $('#elapsed').textContent=duration(d.elapsed_s);$('#eta').textContent=status==='stale'?'—':duration(d.eta_s)
+  const showSpeed=connected&&active&&d.operation==='travail'
+  $('#liveSpeed').hidden=!showSpeed
+  if(showSpeed&&!speedDragging){const sp=String(d.vitesse||1);liveSpeedRange.value=sp;liveSpeedVal.textContent=sp}
+  const smartEta=etaTracker&&d.operation==='travail'?etaTracker.update(d.completed,d.elapsed_s,status,d.vitesse).eta_s:null
+  $('#elapsed').textContent=duration(d.elapsed_s);$('#eta').textContent=status==='stale'?'—':duration(smartEta??d.eta_s)
   $('#parked').textContent=d.parked===true?'Confirmé':'Non confirmé'
   $('#incident').textContent=d.reason||(status==='waiting'?'Fenêtre « Dot • Curio 2 » ouverte sur le bureau : coche les confirmations dans cette fenêtre pour démarrer.':status==='confirming'?'Contour terminé : confirme le départ du tracé dans la fenêtre « Dot • Curio 2 ».':['stale','error','stopped'].includes(status)?'Position à contrôler avant tout nouvel essai. Aucune reprise automatique.':'')
   const blocked=submitted?'Départ déjà envoyé.'
-    :live?.disarmed?'Atelier désarmé. Réarme dans la barre latérale après contrôle physique.'
     :!connected?'Flux local déconnecté. Attends la reconnexion ou recharge la fenêtre.'
     :d.stale?'Départ bloqué : un suivi précédent a été interrompu. Contrôle la machine puis clique sur « Vérifier après l’interruption ».'
     :!['idle','complete','stopped','error'].includes(status)?'Un travail est déjà en cours.'
-    :!setupOk()?(media.reason()||'Vérifie le montage.')
+    :!setupOk()?(isGravure?'Calibrage de hauteur requis : clique sur « Mesurer la hauteur » ci-dessus avant de lancer le périmètre à blanc.':(media.reason()||'Vérifie le montage.'))
+    :isGravure&&!canGravure?'Revalide le plan dans Création avec la Curio connectée en USB.'
     :''
   const lb=$('#launchBlocked')
   lb.hidden=!ready||active||submitted||!blocked
   lb.textContent=blocked
-  root.querySelectorAll('[data-op]').forEach(b=>b.disabled=submitted||live?.disarmed||switching||busy||!setupOk()||!state.plan||!ready||!['idle','complete','stopped','error'].includes(status))
+  root.querySelectorAll('[data-op]').forEach(b=>{
+   const isPerim=b.dataset.op==='perimetre'
+   b.disabled=isPerim
+    ?submitted||busy||!connected||!canPerimeter||!setupOk()||!['idle','complete','stopped','error'].includes(status)
+    :submitted||busy||!connected||!setupOk()||!(isGravure?canGravure:canLaunch)||!['idle','complete','stopped','error'].includes(status)
+  })
+  const canPause=connected&&active&&d.operation!=='perimetre'&&status!=='stopping'
+  $('#pauseRun').hidden=!canPause
+  $('#pauseRun').disabled=busy||!canPause
+  const isPaused=status==='paused'
+  $('#pauseRun').textContent=isPaused?(d.profil==='plexi_scotch'?'Reprendre la gravure':'Reprendre le tracé'):'Mettre en pause (entre deux traits)'
+  $('#pauseRun').classList.toggle('primary',isPaused)
   $('#stop').disabled=['idle','complete','stopped','error'].includes(status)
   if(!canPoll())autoChecked=false
   else if(ready&&!media.ready()&&!autoChecked){autoChecked=true;queueMicrotask(()=>{if(root.isConnected&&canPoll()&&!media.ready())media.prepare()})}
@@ -322,7 +635,7 @@ function monitor(root){
  repaint=paint;paint()
  $('#resumeRun').onclick=async()=>{
   const d=live||{}
-  if(busy||!connected||!d.resumable||!d.id||d.motionPending||d.disarmed)return
+  if(busy||!connected||!d.resumable||!d.id||d.motionPending)return
   if(!confirm(`Reprendre le dessin au trait ${(d.completed||0)+1} / ${d.total} ?\n\nVérifie que la feuille n’a pas bougé et que la Curio n’a pas été éteinte. La pointe sera d’abord relevée sur place avant tout déplacement.`))return
   busy=true;media.stopWaiting();paint()
   try{
@@ -343,6 +656,14 @@ function monitor(root){
   }catch(err){toast(err.message)}
   finally{busy=false;paint()}
  }
+ $('#pauseRun').onclick=async()=>{
+  if(busy||!connected)return
+  const isPaused=live?.status==='paused'
+  try{
+   await tool(isPaused?'reprendre_pause':'mettre_en_pause')
+   toast(isPaused?'Reprise demandée.':'Pause demandée (outil relevé entre deux traits).')
+  }catch(err){toast(err.message)}
+ }
  $('#stop').onclick=async()=>{
   try{
    await tool('annuler',{evenement:crypto.randomUUID()})
@@ -351,8 +672,41 @@ function monitor(root){
   }catch(err){toast(err.message)}
  }
  for(const b of root.querySelectorAll('[data-op]'))b.onclick=async()=>{
-  if(live?.disarmed||switching||!state.plan||busy||!setupOk())return
   const action=b.dataset.op
+  if(action==='perimetre'&&isGravure){
+   if(!canPerimeter||!connected||busy||!setupOk())return
+   busy=true;media.stopWaiting();paint()
+   try{
+    const fresh=await tool('valider_travail',plan)
+    if(!root.isConnected||state.plan!==plan||!fresh.perimetre_disponible||!fresh.empreinte_plan||fresh.empreinte_plan!==state.validation.empreinte_plan||!connected||!['idle','complete','stopped','error'].includes(live.status))throw Error('État ou plan modifié. Revalide dans Création.')
+    await tool('executer_perimetre',{profil:'plexi_scotch',vitesse:1,pression:1,passes:1,profondeur:0,direct:true})
+    submitted=true;toast('Périmètre à blanc gravure lancé.')
+   }catch(err){toast(err.message||'Erreur lors du lancement du périmètre.')}
+   finally{busy=false;paint()}
+   return
+  }
+  if(isGravure){
+   if(busy)return
+   if(!connected){toast('Flux local déconnecté. Attends la reconnexion.');return}
+   if(!setupOk()){toast('Calibrage de hauteur requis avant de lancer la gravure.');return}
+   if(!canGravure){toast('Revalide le plan dans Création avec la Curio connectée en USB.');return}
+   const gr=readGrav()
+   if(action==='essai'){
+    const depthLabel=gr.profondeur>0?`Cran ${gr.profondeur} (AutoBlade)`:'Manuelle (réglage sur l’outil)'
+    if(!confirm(`Lancer l’essai gravure (carré 3 mm sur chute) ?\n\n• Vitesse : ${gr.vitesse}\n• Pression : ${gr.pression}\n• Passes : ${gr.passes}\n• Profondeur : ${depthLabel}`))return
+   }
+   busy=true;media.stopWaiting();paint()
+   try{
+    const fresh=await tool('valider_travail',plan)
+    if(!root.isConnected||!setupOk()||state.plan!==plan||!fresh.gravure_disponible||!fresh.empreinte_plan||fresh.empreinte_plan!==state.validation.empreinte_plan||!connected||!['idle','complete','stopped','error'].includes(live.status))throw Error('État ou plan modifié. Revalide dans Création.')
+    await tool('executer_'+action,{profil:'plexi_scotch',vitesse:gr.vitesse,pression:gr.pression,passes:gr.passes,profondeur:gr.profondeur,vitesse_adaptative:!!gs.adaptiveSpeed,direct:true})
+    submitted=true;autoChecked=false;media.reset({newMount:false})
+    toast(action==='essai'?'Essai gravure 3 mm lancé en direct.':'Gravure lancée en direct.')
+   }catch(err){toast(err.message||'Erreur lors du lancement de la gravure.')}
+   finally{busy=false;paint()}
+   return
+  }
+  if(!canLaunch||busy||!setupOk())return
   if(action!=='essai'&&media.restored()&&!confirm('La feuille est-elle restée fixée au même endroit depuis la dernière mesure ? Sinon, choisis Nouveau montage.'))return
   if(action==='essai'&&!confirm('Chute du même format installée et mesurée ?'))return
   busy=true;media.stopWaiting();paint()
@@ -361,11 +715,22 @@ function monitor(root){
    if(!await media.check()||(media.restored()&&!wasRestored)||(media.raw?.()??'')!==wasRaw||!setupOk())throw Error(media.reason()||'Vérifie le montage.')
    const fresh=await tool('valider_travail',plan)
    if(!root.isConnected||!setupOk()||state.plan!==plan||fresh.points_isoles!==state.validation.points_isoles||!fresh.vitesses_feutre?.includes(state.validation.speed)||!fresh.panneau_disponible||!fresh.empreinte_plan||fresh.empreinte_plan!==state.validation.empreinte_plan||fresh.traits!==state.validation.traits||String(fresh.bornes_mm)!==String(state.validation.bornes_mm)||!state.plan||!connected||!['idle','complete','stopped','error'].includes(live.status))throw Error('État ou plan modifié. Revalide dans Création.')
-   await tool('executer_'+action,{profil:'papier_feutre',vitesse:state.validation.speed,pression:1,passes:1,direct:true})
+   await tool('executer_'+action,{profil:'papier_feutre',vitesse:state.validation.speed,pression:1,passes:1,vitesse_adaptative:!!gs.adaptiveSpeed,direct:true})
    submitted=true;autoChecked=false;media.reset({newMount:false});toast(action==='perimetre'?'Contour à blanc lancé.':'Dessin lancé en direct.')
-  }finally{busy=false;paint()}
+  }catch(err){toast(err.message||'Erreur lors du lancement.')}
+  finally{busy=false;paint()}
  }
- $('#refreshMount').onclick=()=>media.prepare({force:true})
+ const runMountCheck=async()=>{
+  if(busy||media.checking?.())return
+  // Vrai check : relecture USB + nouvelle mesure de hauteur (gravure : toujours ; A4 : si logements vides).
+  const r=await media.measure()
+  if(!root.isConnected)return
+  const head=r.measured?'Hauteur mesurée':'Check effectué'
+  toast(media.ready()?head+' · montage prêt.':head+' · '+(media.reason()||'vérifie le montage.'))
+ }
+ $('#refreshMount').onclick=runMountCheck
+ $('#recheckMount').onclick=runMountCheck
+ return ()=>{if(anim.raf)cancelAnimationFrame(anim.raf);anim.raf=0}
 }
 // L'ancien service termine naturellement sa session 45 s après la fermeture du flux.
 const updating=!$('meta[name="atelier-lock"]')
@@ -393,34 +758,45 @@ if(updating){
  },2000)
 }
 const stream=updating?{}:new EventSource('/api/live')
-let switching=false
-function lockView(){
- const locked=live?.disarmed===true
- document.body.classList.toggle('disarmed',locked)
- $('#disarm').textContent=locked?'Réarmer':'Désarmer'
- $('#disarm').disabled=switching||updating||locked&&(!connected||live.stale||live.motionPending)
- $('#legacy').disabled=locked
- $('#lockStatus').hidden=!locked
- $('#lockStatus').textContent=locked?(live.motionPending||!['idle','complete','stopped'].includes(live.status)?'Départs bloqués. Arrêt non confirmé.':'Départs bloqués. Le logement peut rester abaissé. Éteins la Curio avant manipulation.'):''
+let releasing=false
+function syncReleaseButtons(){
+ const d=live||{},status=connected&&!d.stale?d.status:'stale'
+ const active=!['idle','complete','stopped','error','stale'].includes(status)
+ const canRelease=connected&&!active&&['idle','complete','stopped','error','stale'].includes(status)
+ const isGravure=state.plan?.profil==='plexi_scotch'||state.creation?.type==='gravure'
+ const disabled=!canRelease||releasing||updating||!!d.motionPending
+ const reason=!connected?'Flux local déconnecté.':'Remonte les outils 1 et 2, ramène en (0,0) et coupe l’électrostatique.'
+ const rail=$('#railRelease')
+ if(rail){
+  rail.hidden=active
+  rail.disabled=disabled
+  rail.textContent=releasing?'Libération…':'Libérer · outils 1 & 2'
+  rail.title=reason
+ }
+ const btn=$('#releaseMachine')
+ if(btn){
+  const baseReleaseLabel=isGravure?'Libérer la machine (remonter outils 1 & 2 · 0,0 · mode libre)':'Libérer la machine (remonter outils 1 & 2 · 0,0 · électrostatique OFF)'
+  btn.hidden=active
+  btn.disabled=disabled
+  btn.textContent=releasing?'Libération en cours…':baseReleaseLabel
+  btn.title=reason
+ }
 }
-$('#disarm').onclick=async()=>{
- if(switching)return
- const disarm=!live?.disarmed
- if(!disarm&&!confirm('Le logement est-il visiblement relevé, le trajet dégagé et tes mains hors du plateau ? Réarmer ne lance aucun mouvement.'))return
- switching=true;lockView()
+async function runReleaseMachine(){
+ if(releasing||!connected||live?.motionPending)return
+ const isGravure=state.plan?.profil==='plexi_scotch'||state.creation?.type==='gravure'
+ releasing=true;media.stopWaiting();syncReleaseButtons();repaint()
  try{
-   const result=await post('manoeuvre',{disarm,clear:!disarm})
-   live={...live,...result}
-   state.plan=null;state.validation=null;media.reset({newMount:false})
-   if(current==='suivi')monitor(view.firstElementChild)
-   const estimate=$('#cr-estimate')
-   if(estimate)estimate.hidden=true
-   toast(result.disarmed?'Départs bloqués. Aucun relevage mécanique.':'Réarmé. Vérifie le plan avant de démarrer.')
+  await tool('liberer_machine')
+  media.reset({newMount:false})
+  toast(isGravure?'Outils 1 et 2 remontés en (0, 0) — mode libre.':'Outils 1 et 2 remontés en (0, 0), électrostatique désactivée — mode libre.')
  }catch(err){toast(err.message)}
- finally{switching=false;lockView();repaint()}
+ finally{releasing=false;syncReleaseButtons();repaint()}
 }
-stream.onmessage=e=>{live=JSON.parse(e.data);connected=true;lastLive=Date.now();lockView();repaint()}
-stream.onerror=()=>{media.disconnect();connected=false;lockView();repaint()}
+$('#railRelease').onclick=runReleaseMachine
+syncReleaseButtons()
+stream.onmessage=e=>{live=JSON.parse(e.data);connected=true;lastLive=Date.now();syncReleaseButtons();repaint()}
+stream.onerror=()=>{media.disconnect();connected=false;syncReleaseButtons();repaint()}
 setInterval(()=>{if(connected&&Date.now()-lastLive>9000){connected=false;repaint()}},2000)
 async function device(){
  try{
@@ -435,29 +811,50 @@ if(!updating){device();setInterval(device,30000)}
 const draftKey='atelier-curio:v1'
 let pendingSave, lastSave, warned=false
 function saveWorkspace(){
+ if(!hydrated||!current)return false
  try{
   const {creation,source,letterNames,opened}=state
   const {avant,apres,hauteur_declaree,...settings}=draft
   const form=document.querySelector('dialog[open] form')
   const fields=form && Object.fromEntries(new FormData(form))
-  const data=JSON.stringify({page:current,creation,source,letterNames,opened,
+  const payload={page:current,creation,source,letterNames,opened,
     day,filter,query,includeImports,settings,fields,scroll:window.scrollY,
     details:[...view.querySelectorAll('details')].map(d=>d.open),
-    witness:['cw','ch','cx','cy'].map(id=>$('#'+id)?.value)})
-  if(data!==lastSave||sessionStorage.getItem(draftKey)!==data){
+    witness:['cw','ch','cx','cy'].map(id=>$('#'+id)?.value)}
+  const core=JSON.stringify(payload)
+  const changed=core!==lastSave
+  if(changed||!sessionStorage.getItem(draftKey)){
+   const data=JSON.stringify({...payload,savedAt:Date.now()})
    sessionStorage.setItem(draftKey,data)
-   lastSave=data
+   try{localStorage.setItem(draftKey,data)}catch{}
+   if(changed){
+    lastSave=core
+    lastDraftSync=fetch('/api/draft',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':token},body:data,keepalive:true}).catch(()=>{})
+   }
   }
   return true
  }catch{
   if(!warned)toast('Sauvegarde locale indisponible. Exporte ta planche avant de rafraîchir.')
   warned=true
+  return false
  }
 }
 async function resumeWorkspace(){
- let saved
- try{saved=JSON.parse(sessionStorage.getItem(draftKey))}catch{}
- if(saved && Object.hasOwn(pages,saved.page)){
+ const parseDraft=raw=>{
+  try{
+   const v=typeof raw==='string'?JSON.parse(raw):raw
+   return v&&typeof v==='object'&&Object.hasOwn(pages,v.page)?v:null
+  }catch{return null}
+ }
+ const serverDraft=await fetch('/api/draft',{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null)
+ const candidates=[
+  parseDraft(sessionStorage.getItem(draftKey)),
+  parseDraft((()=>{try{return localStorage.getItem(draftKey)}catch{return null}})()),
+  parseDraft(serverDraft),
+ ].filter(Boolean)
+ candidates.sort((a,b)=>(Number(b.savedAt)||0)-(Number(a.savedAt)||0))
+ const saved=candidates[0]||null
+ if(saved){
   const {creation,source,letterNames,opened,settings}=saved
   Object.assign(state,{creation,source,letterNames,opened})
   day=saved.day;filter=saved.filter;query=saved.query;includeImports=saved.includeImports
@@ -465,8 +862,13 @@ async function resumeWorkspace(){
    if(typeof settings?.[key]===typeof draft[key] && !['avant','apres','hauteur_declaree'].includes(key))draft[key]=settings[key]
   }
   history.scrollRestoration='manual'
-  await navigate(saved.page)
-  if(current!==saved.page)return
+  let targetPage=saved.page
+  if(targetPage==='suivi'){
+   const st=await tool('surveiller_travail').catch(()=>null)
+   if(!st||(['idle','complete','stopped','error'].includes(st.status)&&!st.resumable))targetPage='creation'
+  }
+  await navigate(targetPage)
+  if(current!==targetPage)return
   view.querySelectorAll('details').forEach((d,i)=>d.open=!!saved.details?.[i])
   if(current==='essais') ['cw','ch','cx','cy'].forEach((id,i)=>{
    if(saved.witness?.[i]!=null)$('#'+id).value=saved.witness[i]
@@ -509,8 +911,10 @@ function enableUpdates(){
  })
 }
 resumeWorkspace().finally(()=>{
+ hydrated=true
+ if(current)queueSave()
  enableUpdates()
- for(const event of ['input','change','click','pointerup','toggle','close','scroll'])
+ for(const event of ['input','change','click','pointerup','pointercancel','toggle','close','scroll'])
   document.addEventListener(event,queueSave,true)
  window.addEventListener('pagehide',saveWorkspace)
  document.addEventListener('visibilitychange',()=>{if(document.hidden)saveWorkspace()})

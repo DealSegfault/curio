@@ -21,7 +21,7 @@ class Dot(unittest.TestCase):
     import mcp_curio as m
     f=lambda n:m.TOOLS[n][1]
     job={"blocs":[{"paths":[[(50,55),(55,60)]]}],"source":"test"}
-    with patch("atelier_dot.presence",return_value={"usb_present":True}),patch.object(m.USB,"enabled",True),patch.object(m,"source",return_value="test"),patch("plan.prepare_job",return_value=job),patch("atelier_dot.subprocess.Popen") as proc:
+    with tempfile.TemporaryDirectory() as tmp,patch.object(m,"ROOT",Path(tmp)),patch("atelier_dot.presence",return_value={"usb_present":True}),patch.object(m.USB,"enabled",True),patch.object(m,"source",return_value="test"),patch("plan.prepare_job",return_value=job),patch("atelier_dot.subprocess.Popen") as proc:
         def make():return f("valider_travail")("id",10,False,0,profil="papier_feutre",support_largeur_mm=200,support_hauteur_mm=200)["panneau_disponible"]
         self.assertTrue(make())
         proc.assert_not_called()

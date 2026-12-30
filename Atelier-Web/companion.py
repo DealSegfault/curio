@@ -40,7 +40,8 @@ def traces():
                 if not validate(job,support)["ok"]:raise ValueError("Gabarit hors support")
                 out={"result":dict(objets=boxes,mesures=job["mesures"])}
             else:
-                out={"result":preview(m.source(args["id"]),args["width"],args["pen"])}
+                path=m.source(args["id"])
+                out={"result":preview(path,args["width"],args["pen"],args.get("simplify",0.06))}
         except Exception as exc:
             out={"error":{"message":str(exc) or "Analyse indisponible"}}
         print(json.dumps({"id":data["id"],**out}),flush=True)

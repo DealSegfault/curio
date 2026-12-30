@@ -30,6 +30,12 @@
 .cr-work .cr-tabs button[aria-pressed=true]{background:var(--paper);box-shadow:0 1px 5px #18352d1a}
 #cr-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cr-work .cr-mat{display:grid;place-items:center;min-height:280px;height:clamp(280px,44vh,600px);background-color:#e9ede6;background-image:radial-gradient(#c6d1c9 1px,transparent 1px);background-size:14px 14px;overflow:hidden;border:1px solid #dfe4da;border-radius:9px;contain:layout paint}
+.cr-work .cr-mat.zoomed #cr-board{cursor:grab}
+.cr-work .cr-mat.panning #cr-board{cursor:grabbing}
+.cr-zoom{display:flex;align-items:center;gap:6px;justify-content:flex-end}
+.cr-zoom [data-action=snap]{margin-right:auto}
+.cr-zoom button{min-height:26px!important;padding:2px 9px!important;font-size:12px!important}
+#cr-zoom-pct{min-width:44px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums;color:#526960}
 #cr-board{display:block;height:100%;width:100%;min-height:0;max-height:100%}
 #cr-board rect{stroke-width:1;vector-effect:non-scaling-stroke;fill:none}
 #cr-board .cr-paper{fill:#fff;stroke:#cbd2c8;filter:drop-shadow(0 1px 2px #31483d26)}
@@ -38,6 +44,10 @@
 #cr-board .cr-perimeter{stroke:#c3532a;stroke-dasharray:7 4;stroke-width:2}
 #cr-board .cr-outside{stroke:#b33915;stroke-width:2}
 #cr-board .cr-outline{stroke:#74958b;stroke-dasharray:2 4}
+#cr-board .cr-midline{stroke:#cbd8d2;stroke-dasharray:3 4;stroke-width:1;vector-effect:non-scaling-stroke;pointer-events:none}
+#cr-board .cr-guide{stroke:#d9481f;stroke-dasharray:4 3;stroke-width:1.4;vector-effect:non-scaling-stroke;pointer-events:none}
+#cr-board .cr-guide-half{stroke-dasharray:none}
+#cr-board .cr-guide-label{fill:#b83814;font-weight:600;paint-order:stroke;stroke:#fffefa;stroke-width:3px;stroke-linejoin:round;vector-effect:non-scaling-stroke;pointer-events:none}
 #cr-board text{fill:#28584d}
 #cr-note{border-left:3px solid #80b09f;padding:5px 9px;overflow-wrap:anywhere;line-height:1.5;min-height:calc(1.5em + 10px)}
 #cr-note:empty{visibility:hidden;border-color:transparent}

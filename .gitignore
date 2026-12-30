@@ -41,6 +41,8 @@
 /Atelier-Voix-Simulation/progression-dot.json
 /Atelier-Voix-Simulation/manoeuvre.lock
 /Atelier-Voix-Simulation/annuler-panneau
+/Atelier-Voix-Simulation/vitesse-panneau
+/Atelier-Voix-Simulation/pause-panneau
 /Atelier-Voix-Simulation/*.tmp
 /Atelier-Voix-Simulation/*-journal*
 /Atelier-Voix-Simulation/*-wal

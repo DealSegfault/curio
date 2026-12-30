@@ -82,8 +82,8 @@ def installer(m):
                     if row and row[1]:
                         last=json.loads(row[1])
                         from usb_guard import _at_home
-                        if isinstance(last.get("position_finale"),list) and _at_home(last["position_finale"]) and last.get("tp1_brut")==retour["tp1_brut"] and retour["tr1_brut"].lstrip("0")=="1":
-                            retour["dernier_cycle"]=dict(id=last["evenement"],date=row[0])
+                        if isinstance(last.get("position_finale"),list) and _at_home(last["position_finale"]) and last.get("tp1_brut")==retour["tp1_brut"] and (last.get("mode")=="support" or retour["tr1_brut"].lstrip("0")=="1"):
+                            retour["dernier_cycle"]=dict(id=last["evenement"],date=row[0],mode=last.get("mode","a4"))
             except Exception as exc:
                 trace("erreur",raison=str(exc))
                 raise
@@ -99,3 +99,13 @@ def installer(m):
         m.invalider_plan()
         m.USB.cancel()
         return m.USB.mesurer_a4(evenement)
+
+    @m.tool("mesurer_hauteur_support","Mesure réelle d’épaisseur (TP0,y,x) sans exiger l’électrostatique (mode gravure / bac déchets). Retour relevé à l’origine contrôlé.",
+            dict(evenement=m.S,x_mm=m.N,y_mm=m.N,support_pret=m.B),["evenement","x_mm","y_mm","support_pret"])
+    def mesurer_hauteur_support(evenement,x_mm,y_mm,support_pret):
+        from pilotage import snapshot
+        if support_pret is not True or snapshot(m.ROOT)["status"] not in ("idle","complete","stopped"):
+            raise ValueError("Support ou repos non confirmé.")
+        m.invalider_plan()
+        m.USB.cancel()
+        return m.USB.mesurer_support(evenement,x_mm,y_mm)

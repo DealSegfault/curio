@@ -1,6 +1,10 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const {spawn}=require('node:child_process');
-const child=spawn(process.execPath,['server.cjs','--no-open'],{cwd:__dirname,windowsHide:true,stdio:['ignore','pipe','inherit']});
+const draftFile=path.join(os.tmpdir(),`atelier-draft-test-${process.pid}-${Date.now()}.json`);
+const child=spawn(process.execPath,['server.cjs','--no-open'],{cwd:__dirname,windowsHide:true,stdio:['ignore','pipe','inherit'],env:{...process.env,ATELIER_DRAFT_FILE:draftFile}});
 async function run(){
  const origin=(await require('node:events').once(child.stdout,'data'))[0].toString().trim();
  const html=await (await fetch(origin)).text();
@@ -34,6 +38,18 @@ async function run(){
  assert.equal(typeof live.completed,"number");
  assert.equal(typeof live.total,"number");
  assert(!String(live.reason).includes("Outil indisponible"));
- console.log('Vérifications HTTP, CSRF, aperçu, catalogue, agenda, état et SSE OK.',state.harnais,entries.length,live.status,live.reason||'');
+ assert.equal(await (await fetch(origin+'/api/draft')).json(),null);
+ assert.equal((await fetch(origin+'/api/draft',{method:'POST',headers:{origin,'Content-type':'application/json','X-CSRF-Token':'invalid'},body:JSON.stringify({page:'creation'})})).status,403);
+ const sampleDraft={page:'creation',savedAt:12345,creation:{type:'gravure',w:180,h:120,m:15,sheet:{items:[{item:{id:'x',nom:'x.svg'},x:42.5,y:55,width:80,rotation:90,mirror:true}],index:0,gap:8}},plan:{forbidden:true},validation:{forbidden:true}};
+ const savedReply=await (await fetch(origin+'/api/draft',{method:'POST',headers:{origin,'Content-type':'application/json','X-CSRF-Token':token},body:JSON.stringify(sampleDraft)})).json();
+ assert.equal(savedReply.ok,true);assert.equal(savedReply.result.saved,true);
+ const loadedDraft=await (await fetch(origin+'/api/draft')).json();
+ assert.equal(loadedDraft.creation.type,'gravure');
+ assert.equal(loadedDraft.creation.w,180);assert.equal(loadedDraft.creation.h,120);assert.equal(loadedDraft.creation.m,15);
+ assert.equal(loadedDraft.creation.sheet.gap,8);
+ assert.equal(loadedDraft.creation.sheet.items[0].x,42.5);
+ assert.equal(loadedDraft.creation.sheet.items[0].y,55);
+ assert.equal(loadedDraft.plan,undefined);assert.equal(loadedDraft.validation,undefined);
+ console.log('Vérifications HTTP, CSRF, aperçu, catalogue, agenda, état, brouillon et SSE OK.',state.harnais,entries.length,live.status,live.reason||'');
 }
-run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>child.kill());
+run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{child.kill();try{if(fs.existsSync(draftFile))fs.unlinkSync(draftFile);}catch{}});

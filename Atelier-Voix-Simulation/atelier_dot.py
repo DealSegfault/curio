@@ -104,7 +104,7 @@ def installer(m):
                 if checked.skipped_zero or checked.paths!=plan.paths:
                     raise ValueError("Échec du contrôle après arrondi")
                 plan=checked
-            out["vitesses_feutre"]=[1,2]
+            out["vitesses_feutre"]=list(range(1,11))
             import hashlib
             out["empreinte_plan"]=hashlib.sha256(repr(plan.paths).encode()).hexdigest()
             out["traits"]=plan.count
@@ -112,14 +112,38 @@ def installer(m):
                 if not boxes:job["source"]=str(m.source(id))
                 pending.append(job)
                 out.update(panneau_disponible=True)
+        elif ok and z["profil"]=="plexi_scotch":
+            from pilotage import prepare_gravure_plan
+            import hashlib
+            plan=prepare_gravure_plan(job)
+            if plan.skipped_zero:
+                out["points_isoles"]=job["points_isoles"]=plan.skipped_zero
+                clean=[[(x/20,y/20) for x,y in path] for path in plan.paths]
+                job["blocs"]=[dict(nom="Tracé gravure",paths=clean)]
+                checked=prepare_gravure_plan(job)
+                if checked.skipped_zero or checked.paths!=plan.paths:
+                    raise ValueError("Échec du contrôle après arrondi")
+                plan=checked
+            out["traits"]=plan.count
+            out["empreinte_plan"]=hashlib.sha256(repr(plan.paths).encode()).hexdigest()
+            if m.USB.enabled and presence()["usb_present"]:
+                job["profil_dot"]="plexi_scotch"
+                job["borne_pas"]=list(plan.box)
+                if not boxes:job["source"]=str(m.source(id))
+                pending.append(job)
+                out.update(perimetre_disponible=True,gravure_disponible=True)
         return out
     @tool("ouvrir_panneau_feutre","Ouvre le dernier plan validé. Deux confirmations locales avant contour et tracé.")
     def ouvrir():return panneau_operation('travail')
-    def panneau_operation(operation,vitesse=1,direct=False):
+    def panneau_operation(operation,vitesse=1,direct=False,pression=1,passes=1,profondeur=0,vitesse_adaptative=False):
         if (m.ROOT/"manoeuvre.lock").exists():raise ValueError("Atelier désarmé")
         if not pending: raise ValueError("Revalider le travail")
         job=pending.pop()
         job["vitesse_feutre"]=vitesse
+        job["pression"]=pression
+        job["passes"]=passes
+        job["profondeur"]=profondeur
+        job["vitesse_adaptative"]=bool(vitesse_adaptative)
         from pilotage import preparer
         _,plan=preparer(job,operation)
         job=dict(job,operation_dot=operation,direct_web=bool(direct))

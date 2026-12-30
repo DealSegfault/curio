@@ -29,13 +29,15 @@ class USBGuard:
     return self._transport("media_v116")
  def mesurer_a4(self,evenement):
     return self._transport("mesure_a4",evenement)
+ def mesurer_support(self,evenement,x_mm,y_mm):
+    return self._transport("mesure_support",evenement,extra=(x_mm,y_mm))
  def essai_releve(self,confirmation):
     if not self.enabled or not confirmation():raise ValueError("Essai annulé")
     return self._transport("micro_deplacement")
- def _transport(self,op,evenement=None,apres_lecture=None):
+ def _transport(self,op,evenement=None,apres_lecture=None,extra=None):
     if not self.enabled:raise ValueError("USB désarmé")
     # SQLite transaction is an interprocess mutex; no automatic retry.
-    if op in ("micro_deplacement","mesure_a4") and Path(self.dbpath).with_name("manoeuvre.lock").exists():
+    if op in ("micro_deplacement","mesure_a4","mesure_support") and Path(self.dbpath).with_name("manoeuvre.lock").exists():
         raise ValueError("Atelier désarmé. Réarme dans l’Atelier après contrôle physique.")
     leases=ExitStack()
     dev=None
@@ -56,6 +58,9 @@ class USBGuard:
         if op=="mesure_a4":
            from mesure_a4 import cycle
            return cycle(dev,result,Path(self.dbpath).parent,evenement)
+        if op=="mesure_support":
+           from mesure_a4 import cycle_support
+           return cycle_support(dev,result,Path(self.dbpath).parent,evenement,x_mm=extra[0],y_mm=extra[1])
         if op=="lecture":
            raw=dev._query(b"\x1b\x15").replace(" ","")
            result["outils_bruts"]=raw

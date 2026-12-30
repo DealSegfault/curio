@@ -22,7 +22,7 @@ const cfg = JSON.parse(execFileSync(python,['-B','companion.py','config'],opts))
 const usb = cfg.usb && !silent && process.env.CURIO_USB_OPT_IN !== '0';
 const csrf = crypto.randomBytes(32).toString('hex');
 const boot = crypto.randomBytes(4).toString('hex');
-const allowed = new Set(('lire_media_v116 mesurer_hauteur_a4 preparer_media_studio preparer_temoin_decoupe confirmer_apercu_decoupe simuler_execution_temoin_decoupe agenda agenda_noter agenda_terminer bilan_reglages noter_essai observations_hauteur calibrer_hauteur identifier_outils enregistrer_hauteur etat_atelier diagnostic_machine rapport_execution reprendre_travail reprendre_en_cours valider_travail annuler executer_perimetre executer_essai executer_travail surveiller_travail clore_suivi_interrompu '+
+const allowed = new Set(('lire_media_v116 mesurer_hauteur_a4 mesurer_hauteur_support preparer_media_studio preparer_temoin_decoupe confirmer_apercu_decoupe simuler_execution_temoin_decoupe agenda agenda_noter agenda_terminer bilan_reglages noter_essai observations_hauteur calibrer_hauteur identifier_outils enregistrer_hauteur etat_atelier diagnostic_machine rapport_execution reprendre_travail reprendre_en_cours changer_vitesse mettre_en_pause reprendre_pause liberer_machine valider_travail annuler executer_perimetre executer_essai executer_travail surveiller_travail clore_suivi_interrompu '+
  'catalogue catalogue_agent catalogue_annoter catalogue_favori catalogue_importer image_apercu analyser_image preparer_export lettrage etat zone_utilisable perimetre_gravure plan_atelier apercu controle connaissance feedback_atelier feedback_liste journal essai_releve preparer lancer_simulation ouvrir_panneau_feutre').split(' '));
 const granted = new Set();
 const clients = new Set();
@@ -77,12 +77,10 @@ const traces=worker(['companion.py','traces']);
 const preview=worker(['companion.py','previews']);
 const isExport=p=>typeof p==='string' && path.dirname(p).toLowerCase()===path.join(cfg.data,'exports').toLowerCase()
    && /^[a-f0-9]{32}\.(svg|png|json)$/i.test(path.basename(p)) && fs.existsSync(p) && !fs.lstatSync(p).isSymbolicLink();
-const lockFile=path.join(root,'manoeuvre.lock')
-const locked=()=>fs.existsSync(lockFile)
-const motions=new Set(['mesurer_hauteur_a4','executer_perimetre','executer_essai','executer_travail','reprendre_en_cours','ouvrir_panneau_feutre','essai_releve'])
+const draftFile=process.env.ATELIER_DRAFT_FILE||path.join(cfg.data,'workspace-draft.json');
+const motions=new Set(['mesurer_hauteur_a4','mesurer_hauteur_support','executer_perimetre','executer_essai','executer_travail','reprendre_en_cours','liberer_machine','ouvrir_panneau_feutre','essai_releve'])
 let moving=0
 async function tool(name,args){
-  if(motions.has(name)&&locked())throw Error('Atelier désarmé. Vérifie le logement avant de réarmer.')
   if(!allowed.has(name)||!args||Object.getPrototypeOf(args)!==Object.prototype)throw Error('Requête inconnue');
   if(name==='clore_suivi_interrompu'&&moving)throw Error('Attends la fin de la commande en cours.');
   if(name==='catalogue_importer' && !granted.has(args.path) && !isExport(args.path))throw Error('Sélectionnez ce fichier dans l’Atelier.');
@@ -122,7 +120,7 @@ async function tick(){
   catch(err){state={status:'stale',stale:true,reason:err.message};}
   finally{polling=false;}
   lastStatus=state.status||'idle';
-  state.disarmed=locked();state.motionPending=moving>0;
+  state.motionPending=moving>0;
   let version='';
   try{version=uiVersion();}catch{} // Remplacement atomique d'un fichier en cours.
   for(const client of clients)if(!client.writableNeedDrain){
@@ -157,28 +155,20 @@ async function handle(req,res){
     for await(const buf of req){size+=buf.length;if(size>262144)throw Error('Requête trop grande');chunks.push(buf);}
     const body=JSON.parse(Buffer.concat(chunks).toString('utf8')||'{}');
     let result;
-    if(route==='/api/manoeuvre'){
-      if(!usb)throw Error('Commande indisponible hors ligne.')
-      if(body.disarm===true){
-        fs.writeFileSync(lockFile,String(Date.now()))
-        fs.writeFileSync(path.join(root,'annuler-panneau'),String(Date.now()))
-        await call('annuler',{evenement:crypto.randomUUID()})
-      }else if(body.disarm===false&&body.clear===true){
-        const d=await monitor('surveiller_travail')
-        if(moving||d.stale||!['idle','complete','stopped'].includes(d.status))throw Error('Arrêt non confirmé. Vérifie la machine.')
-        const x=await call('identifier_outils')
-        const atHome=p=>Array.isArray(p)&&p.length===3&&[0,1].includes(p[0])&&[0,1].includes(p[1])&&p[2]===10
-        if(moving||x.etat_brut!=='0'||!atHome(x.position_brute))throw Error('Repos à l’origine non confirmé.')
-        if(locked())fs.unlinkSync(lockFile)
-      }else throw Error('Commande incomplète.')
-      result={disarmed:locked()}
+    if(route==='/api/draft'){
+      if(!body||typeof body!=='object'||Array.isArray(body))throw Error('Brouillon invalide.');
+      const clean={...body};delete clean.plan;delete clean.validation;
+      fs.mkdirSync(path.dirname(draftFile),{recursive:true});
+      const tmp=draftFile+'.tmp';
+      fs.writeFileSync(tmp,JSON.stringify(clean),'utf8');
+      fs.renameSync(tmp,draftFile);
+      result={saved:true};
     }
     else if(route==='/api/cut-preview') result=await traces('cut',body);
     else if(route==='/api/traces') result=await traces('traces',body);
     else if(route==='/api/tool') result=await tool(body.name,body.arguments===undefined?{}:body.arguments);
     else if(route==='/api/import') result=await pick();
     else if(route==='/api/legacy'){
-      if(locked())throw Error('Atelier désarmé.')
       launch(path.join(path.dirname(python),'pythonw.exe'),['-B',path.join(cfg.prod,'atelier.py')]);
       result={ouvert:true};
     }
@@ -186,6 +176,11 @@ async function handle(req,res){
     return json(res,{ok:true,result});
   }
   if(req.method!=='GET')return res.writeHead(405).end();
+  if(route==='/api/draft'){
+    if(!fs.existsSync(draftFile))return json(res,null);
+    try{return json(res,JSON.parse(await fs.promises.readFile(draftFile,'utf8')));}
+    catch{return json(res,null);}
+  }
   if(route==='/api/trace'){
     const id=url.searchParams.get('id')
     if(!/^[a-f0-9]{32}$/.test(id||''))return res.writeHead(400).end()
