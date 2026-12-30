@@ -1,0 +1,320 @@
+'use strict';
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+function makeStorage() {
+  const map = new Map();
+  return {
+    getItem: k => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: k => map.delete(k),
+    clear: () => map.clear(),
+  };
+}
+
+function makeNode() {
+  const makeEl = () => ({
+    hidden: false,
+    disabled: false,
+    textContent: '',
+    title: '',
+    onclick: null,
+    _classes: new Set(),
+    classList: {
+      toggle(cls, on) {
+        if (on) this._set.add(cls);
+        else this._set.delete(cls);
+      },
+      contains(cls) {
+        return this._set.has(cls);
+      },
+    },
+    setAttribute(k, v) { this[k] = v; },
+    removeAttribute(k) { delete this[k]; },
+    querySelector(sel) {
+      if (sel === 'b') return this._b;
+      return null;
+    },
+  });
+  const initEl = () => {
+    const el = makeEl();
+    el.classList._set = el._classes;
+    const b = makeEl();
+    b.classList._set = b._classes;
+    el._b = b;
+    return el;
+  };
+  const els = {
+    '[data-hold]': initEl(),
+    '[data-height]': initEl(),
+    '.mediaNext': initEl(),
+    '.mediaStep': initEl(),
+    '.mediaStep span': initEl(),
+  };
+  return {
+    isConnected: true,
+    dataset: {},
+    _html: '',
+    set innerHTML(v) { this._html = v; },
+    get innerHTML() { return this._html; },
+    querySelector: sel => els[sel] || null,
+    els,
+  };
+}
+
+function makeTimers() {
+  let id = 0;
+  const scheduled = new Map();
+  return {
+    setTimeout(fn, delay) {
+      const k = ++id;
+      scheduled.set(k, { fn, delay });
+      return k;
+    },
+    clearTimeout(k) { scheduled.delete(k); },
+    pendingCount() { return scheduled.size; },
+    async flushOne() {
+      const first = scheduled.entries().next();
+      if (first.done) return false;
+      const [k, { fn }] = first.value;
+      scheduled.delete(k);
+      await fn();
+      return true;
+    },
+  };
+}
+
+async function main() {
+  global.sessionStorage = makeStorage();
+  const timers = makeTimers();
+  global.setTimeout = timers.setTimeout;
+  global.clearTimeout = timers.clearTimeout;
+  const origUUID = global.crypto.randomUUID;
+  global.crypto.randomUUID = () => '11111111-1111-4111-8111-111111111111';
+  void origUUID;
+
+  const mod = await import(pathToFileURL(path.join(__dirname, 'public/media-guide.js')).href);
+  const a4 = { type: 'dessin', w: 210, h: 297 };
+
+  // 1. Auto-detects manual height check (TP1 < 200 without dernier_cycle) and removes manualMedia button.
+  {
+    sessionStorage.clear();
+    const calls = [];
+    const media = mod.createMediaGuide(async (name) => {
+      calls.push(name);
+      assert.equal(name, 'lire_media_v116');
+      return { etat_brut: '0', position_brute: [0, 0, 10], tr1_brut: '1', tp1_brut: '8', outils_bruts: '7,0', feutre_1_et_2_vide: true, deux_vides: false };
+    });
+    const node = makeNode();
+    let notifies = 0;
+    media.bind(node, a4, () => notifies++);
+    assert(!node.innerHTML.includes('manualMedia'), 'manualMedia button must be removed');
+    assert(!/guide manuel/i.test(node.innerHTML), 'Guide manuel text must be removed');
+    await media.prepare();
+    assert.equal(media.ready(), true);
+    assert.equal(media.restored(), true);
+    assert.equal(media.raw(), '8');
+    assert(node.els['[data-hold]'].classList.contains('confirmed'));
+    assert(node.els['[data-height]'].classList.contains('confirmed'));
+    assert.equal(node.els['[data-height]']._b.textContent, 'Mesure relue');
+    assert.equal(timers.pendingCount(), 0);
+    assert(notifies > 0);
+  }
+
+  // 2. Auto-polling transitions TR1=0 -> TR1=1, TP1=200 -> TP1=9 (manual check on machine), then 0,0 -> 7,0.
+  {
+    sessionStorage.clear();
+    const states = [
+      { etat_brut: '0', position_brute: [0, 0, 10], tr1_brut: '0', tp1_brut: '200', outils_bruts: '0,0', feutre_1_et_2_vide: false, deux_vides: true },
+      { etat_brut: '0', position_brute: [0, 0, 10], tr1_brut: '1', tp1_brut: '200', outils_bruts: '0,0', feutre_1_et_2_vide: false, deux_vides: true },
+      new Error('Replace le chariot à l’origine relevée.'), // transient error while machine measures
+      { etat_brut: '0', position_brute: [0, 0, 10], tr1_brut: '1', tp1_brut: '9', outils_bruts: '0,0', feutre_1_et_2_vide: false, deux_vides: true },
+      { etat_brut: '0', position_brute: [0, 0, 10], tr1_brut: '1', tp1_brut: '9', outils_bruts: '7,0', feutre_1_et_2_vide: true, deux_vides: false },
+    ];
+    let idx = 0;
+    const media = mod.createMediaGuide(async (name) => {
+      assert.equal(name, 'lire_media_v116'); // never auto-triggers mesurer_hauteur_a4
+      const next = states[Math.min(idx++, states.length - 1)];
+      if (next instanceof Error) throw next;
+      return next;
+    });
+    const node = makeNode();
+    media.bind(node, a4);
+    await media.prepare();
+    assert.equal(media.ready(), false);
+    assert.equal(node.els['.mediaNext'].hidden, true);
+    assert.equal(timers.pendingCount(), 1);
+
+    await timers.flushOne(); // TR1=1, TP1=200, deux_vides=true
+    assert.equal(node.els['[data-hold]'].classList.contains('confirmed'), true);
+    assert.equal(node.els['[data-height]'].classList.contains('confirmed'), false);
+    assert.equal(node.els['.mediaNext'].hidden, false, 'Measure button must stay visible while read-only polling runs');
+
+    await timers.flushOne(); // transient error during machine movement
+    assert.equal(timers.pendingCount(), 1, 'Polling must survive transient movement error');
+
+    await timers.flushOne(); // TP1=9 detected, still waiting for felt pen
+    assert.equal(node.els['[data-height]'].classList.contains('confirmed'), true);
+    assert.equal(media.ready(), false);
+    assert.equal(timers.pendingCount(), 1);
+
+    await timers.flushOne(); // 7,0 detected -> ready!
+    assert.equal(media.ready(), true);
+    assert.equal(timers.pendingCount(), 0);
+  }
+
+  // 3. prepare({force:true}) unblocks during active polling deadline and after failed measurement.
+  {
+    sessionStorage.clear();
+    let mode = 'unready';
+    let calls = [];
+    const media = mod.createMediaGuide(async (name) => {
+      calls.push(name);
+      if (name === 'mesurer_hauteur_a4') throw new Error('Capteur bloqué');
+      if (mode === 'unready') {
+        return { etat_brut: '0', position_brute: [0, 0, 10], tr1_brut: '1', tp1_brut: '200', outils_bruts: '0,0', feutre_1_et_2_vide: false, deux_vides: true };
+      }
+      return { etat_brut: '0', position_brute: [0, 0, 10], tr1_brut: '1', tp1_brut: '8', outils_bruts: '7,0', feutre_1_et_2_vide: true, deux_vides: false };
+    });
+    const node = makeNode();
+    media.bind(node, a4);
+    await media.prepare();
+    assert.equal(timers.pendingCount(), 1);
+    mode = 'ready';
+    await media.prepare({ force: true }); // must NOT be ignored while deadline is active
+    assert.equal(media.ready(), true);
+    assert.equal(timers.pendingCount(), 0);
+
+    // Simulate failed auto-measurement -> force prepare recovers read-only detection.
+    media.reset({ newMount: true });
+    mode = 'unready';
+    await media.prepare({ force: true });
+    await node.els['.mediaNext'].onclick({ detail: 1 });
+    assert(calls.includes('mesurer_hauteur_a4'));
+    assert.equal(media.ready(), false);
+    assert.match(node.els['.mediaStep span'].textContent, /Capteur bloqué/);
+    mode = 'ready';
+    await media.prepare({ force: true }); // must recover from failed phase!
+    assert.equal(media.ready(), true);
+  }
+
+  // 4. Soft reset keeps last cycle detectable; newMount blocks same TP1 until changed or forced.
+  {
+    sessionStorage.clear();
+    const nowSec = Date.now() / 1000 - 10;
+    let tp = '8';
+    const media = mod.createMediaGuide(async () => ({
+      etat_brut: '0',
+      position_brute: [0, 0, 10],
+      tr1_brut: '1',
+      tp1_brut: tp,
+      outils_bruts: '7,0',
+      feutre_1_et_2_vide: true,
+      deux_vides: false,
+      dernier_cycle: { id: 'cycle-1', date: nowSec },
+    }));
+    const node = makeNode();
+    media.bind(node, a4);
+    await media.prepare();
+    assert.equal(media.ready(), true);
+
+    media.reset({ newMount: false }); // e.g. after executer_perimetre
+    await media.prepare();
+    assert.equal(media.ready(), true, 'Soft reset must not blacklist valid cycle');
+
+    media.reset({ newMount: true }); // explicit Nouveau montage
+    await media.prepare();
+    assert.equal(media.ready(), false, 'New mount must ignore same stale TP1 until re-measured or forced');
+    media.stopWaiting();
+
+    tp = '10'; // physical measurement changed value
+    await media.prepare();
+    assert.equal(media.ready(), true, 'Changed TP1 must auto-detect after new mount');
+
+    media.reset({ newMount: true }); // same TP1=10, user clicks Vérifier le montage
+    await media.prepare();
+    assert.equal(media.ready(), false);
+    await media.prepare({ force: true });
+    assert.equal(media.ready(), true, 'Force verify must accept current machine state');
+  }
+
+  // 5. Concurrent check() shares inFlight promise; canPoll() stops polling; fatal error stops polling; explicit measure starts pen polling.
+  {
+    sessionStorage.clear();
+    let reads = 0;
+    let resolveRead;
+    const media = mod.createMediaGuide(async (name) => {
+      if (name === 'mesurer_hauteur_a4') {
+        return {
+          mesure_fraiche: true,
+          tr1_brut: '1',
+          tp1_brut: '8',
+          evenement: '11111111-1111-4111-8111-111111111111',
+          position_mesure: [3000, 3000, 10],
+          position_finale: [0, 0, 10],
+        };
+      }
+      reads++;
+      return new Promise(r => { resolveRead = r; });
+    });
+    let allowPoll = true;
+    const node = makeNode();
+    media.bind(node, a4, () => {}, { canPoll: () => allowPoll });
+    const p1 = media.check();
+    const p2 = media.check();
+    assert.equal(p1, p2, 'Concurrent check() must share in-flight promise');
+    assert.equal(reads, 1);
+    resolveRead({ etat_brut: '0', position_brute: [0, 0, 10], tr1_brut: '1', tp1_brut: '200', outils_bruts: '0,0', feutre_1_et_2_vide: false, deux_vides: true });
+    assert.equal(await p1, true);
+    assert.equal(await p2, true);
+
+    await node.els['.mediaNext'].onclick({ detail: 1 });
+    assert.equal(timers.pendingCount(), 1, 'After mesure_a4, must poll for felt pen');
+    allowPoll = false;
+    await timers.flushOne();
+    assert.equal(timers.pendingCount(), 0, 'canPoll() === false must stop polling');
+  }
+
+  // 6. Fatal error stops polling cleanly.
+  {
+    sessionStorage.clear();
+    const media = mod.createMediaGuide(async () => {
+      throw new Error('Lecture média réservée à la Curio 2 V1.16 au repos.');
+    });
+    const node = makeNode();
+    media.bind(node, a4);
+    await media.prepare();
+    assert.equal(timers.pendingCount(), 0);
+    assert.match(node.els['.mediaStep span'].textContent, /V1\.16/);
+  }
+
+  // 7. Non-A4 flow calls notify on hold -> measure transition.
+  {
+    sessionStorage.clear();
+    const media = mod.createMediaGuide(async (name) => {
+      if (name === 'identifier_outils') return { etat_brut: '0', position_brute: [0, 0, 10], feutre_1_et_2_vide: true, deux_vides: false };
+      if (name === 'surveiller_travail') return { status: 'idle' };
+      if (name === 'calibrer_hauteur') return { lecture: { etat_brut: '0', position_brute: [0, 0, 10], feutre_1_et_2_vide: true, deux_vides: false } };
+      throw new Error('unexpected ' + name);
+    });
+    const node = makeNode();
+    let notifies = 0;
+    media.bind(node, { type: 'dessin', w: 150, h: 150 }, () => notifies++);
+    await media.prepare();
+    assert.equal(node.els['.mediaNext'].textContent, 'Papier maintenu');
+    const before = notifies;
+    await node.els['.mediaNext'].onclick({ detail: 1 });
+    assert(notifies > before, 'hold -> measure must call notify()');
+    assert.equal(node.els['.mediaNext'].textContent, 'Mesure terminée');
+    await node.els['.mediaNext'].onclick({ detail: 1 });
+    assert.equal(media.ready(), true);
+  }
+
+  console.log('media-guide tests OK (7 scenarios)');
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -197,7 +197,7 @@ export async function mount(root,ctx){
     const next=JSON.stringify([s.type,s.w,s.h])
     if(mountKey!==next){
       mountKey=next
-      ctx.media.bind($('#mountGuide'),s)
+      ctx.media.bind($('#mountGuide'),s,()=>{},{canPoll:ctx.canPoll})
     }
   }
   function reset(){
@@ -516,7 +516,7 @@ export async function mount(root,ctx){
       if(state.plan&&state.validation?.panneau_disponible&&JSON.stringify(state.plan)===JSON.stringify(plan)&&state.validation.speed===s.speed){
         btn('follow').hidden=false
         say('Plan inchangé · '+state.validation.traits+' traits')
-        await ctx.media.prepare()
+        await ctx.media.prepare({force:true})
         return
       }
       say('Optimisation des déplacements et vérification des marges…')
@@ -540,7 +540,7 @@ export async function mount(root,ctx){
       if(result.points_isoles)summary.push(fmt(result.points_isoles)+' détails écartés au pas de 0,05 mm')
       if(s.type==='dessin'&&!ready)summary.push('Vérifie la connexion USB puis revérifie le plan')
       say(summary.join(' · '))
-      if(ready)await ctx.media.prepare()
+      if(ready)await ctx.media.prepare({force:true})
     })
   }
   async function run(action){

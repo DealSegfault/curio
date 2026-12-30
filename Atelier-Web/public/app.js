@@ -17,7 +17,8 @@ let timer
 function toast(text){const node=$('#toast');node.textContent=text;node.hidden=false;clearTimeout(timer);timer=setTimeout(()=>node.hidden=true,5500)}
 window.addEventListener('unhandledrejection',e=>toast(e.reason?.message||'Connexion locale perdue'))
 const media=createMediaGuide(tool)
-const state={},ctx={media,tool,cut:args=>post("cut-preview",args),traces:args=>post("traces",args),toast,navigate,state,importFiles:()=>post('import'),preview:id=>'/api/preview?id='+encodeURIComponent(id)}
+const canPollMedia=()=>connected&&!live?.disarmed&&['idle','complete','stopped','error'].includes(live?.status)
+const state={},ctx={media,canPoll:canPollMedia,tool,cut:args=>post("cut-preview",args),traces:args=>post("traces",args),toast,navigate,state,importFiles:()=>post('import'),preview:id=>'/api/preview?id='+encodeURIComponent(id)}
 const pages={
  agenda:['Agenda','Carnet de bord','M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4 M8 14h2 M14 14h2 M8 17h2'],
  creation:['Création','Création','M3 21l5-1 13-13-4-4L4 16z M14 6l4 4 M4 16l4 4'],
@@ -161,12 +162,12 @@ function settings(root){
   $('#profondeur').disabled=d.mode!=='decoupe';$('#oprofondeur').textContent=d.mode==='decoupe'?d.profondeur:'—'
   $('#score').value=d.note;$('#ok').value=d.conforme;$('#comment').value=d.commentaire
  }
- function reset(){media.reset();d.avant=d.apres='';d.hauteur_declaree=false;invalidate();status()}
+ function reset(newMount=false){media.reset({newMount});d.avant=d.apres='';d.hauteur_declaree=false;invalidate();status()}
  $('#mode').value=d.mode;status()
- $('#mode').onchange=e=>{media.reset();Object.assign(d,{mode:e.target.value,pression:1,vitesse:1,profondeur:1,passes:1,note:'',conforme:'',commentaire:'',avant:'',apres:'',hauteur_declaree:false});settings(root)}
- for(const [id] of fields)$('#'+id).oninput=e=>{d[id]=e.target.value;reset();$('#results').textContent='Profil modifié. Actualise la comparaison.'}
- for(const [id] of scales)$('#'+id).oninput=e=>{d[id]=e.target.valueAsNumber;$('#o'+id).textContent=d[id];if(id==='profondeur')reset()}
- $('#checked').onchange=e=>d.hauteur_declaree=e.target.checked;$('#reset').onclick=reset
+ $('#mode').onchange=e=>{media.reset({newMount:true});Object.assign(d,{mode:e.target.value,pression:1,vitesse:1,profondeur:1,passes:1,note:'',conforme:'',commentaire:'',avant:'',apres:'',hauteur_declaree:false});settings(root)}
+ for(const [id] of fields)$('#'+id).oninput=e=>{d[id]=e.target.value;reset(true);$('#results').textContent='Profil modifié. Actualise la comparaison.'}
+ for(const [id] of scales)$('#'+id).oninput=e=>{d[id]=e.target.valueAsNumber;$('#o'+id).textContent=d[id];if(id==='profondeur')reset(false)}
+ $('#checked').onchange=e=>d.hauteur_declaree=e.target.checked;$('#reset').onclick=()=>reset(true)
  $('#score').onchange=e=>d.note=e.target.value;$('#ok').onchange=e=>d.conforme=e.target.value;$('#comment').oninput=e=>d.commentaire=e.target.value
  for(const id of ['avant','apres'])$('#'+id).onclick=async()=>{
   if(id==='avant')reset()
@@ -231,7 +232,8 @@ function monitor(root){
    svg.querySelectorAll('rect:not(.cr-paper):not(.cr-zone),circle,text').forEach(n=>n.remove())
    $('#sheetPreview').append(svg)
  }else $('#sheetPreview').textContent='Sélectionne un dessin et vérifie le plan dans Création.'
- let busy=false,trace=null,seen='',lastCount=-1,lastFrame='',submitted=false
+ let busy=false,trace=null,seen='',lastCount=-1,lastFrame='',submitted=false,autoChecked=false
+ const canPoll=()=>root.isConnected&&canPollMedia()&&!busy&&!submitted
  async function plot(d){
   if(!d.id||!root.isConnected)return
   if(d.id!==seen){
@@ -292,7 +294,10 @@ function monitor(root){
   if(showPlot)plot(d)
   else $('#plot').hidden=true
   $('#runEstimate').hidden=!estimate||!state.plan||submitted
+  const checking=!!media.checking?.()
   $('#refreshMount').hidden=!ready||submitted&&status!=='stale'||!!setupOk()
+  $('#refreshMount').disabled=busy||checking
+  $('#refreshMount').textContent=checking?'Vérification…':'Vérifier le montage'
   for(const n of root.querySelectorAll('[data-op],#consent'))n.hidden=!ready||submitted&&status!=='stale'
   $('#stage').textContent=stages[status]||'En attente'
   $('#liveTime').textContent=connected?'Flux local connecté'+(d.updated_local?' · dernier signal du panneau '+new Date(d.updated_local).toLocaleString('fr-FR'):''):'Flux local indisponible'
@@ -306,8 +311,10 @@ function monitor(root){
   $('#incident').textContent=d.reason||(['stale','error','stopped'].includes(status)?'Position à contrôler avant tout nouvel essai. Aucune reprise automatique.':'')
   root.querySelectorAll('[data-op]').forEach(b=>b.disabled=submitted||live?.disarmed||switching||busy||!setupOk()||!state.plan||!ready||!['idle','complete','stopped','error'].includes(status))
   $('#stop').disabled=['idle','complete','stopped','error'].includes(status)
+  if(!canPoll())autoChecked=false
+  else if(ready&&!media.ready()&&!autoChecked){autoChecked=true;queueMicrotask(()=>{if(root.isConnected&&canPoll()&&!media.ready())media.prepare()})}
  }
- if(ready)media.bind($('#setupChecks'),state.creation,paint)
+ if(ready)media.bind($('#setupChecks'),state.creation,paint,{canPoll})
  repaint=paint;paint()
  $('#recoverRun').onclick=async()=>{
   if(busy||!connected||!live?.stale||!live.id||live.motionPending)return
@@ -315,7 +322,7 @@ function monitor(root){
   busy=true;paint()
   try{
    await tool('clore_suivi_interrompu',{id:live.id,controle_physique:true})
-   submitted=false;state.plan=null;state.validation=null;media.reset()
+   submitted=false;state.plan=null;state.validation=null;media.reset({newMount:false})
    navigate('creation')
    toast('Suivi clôturé. Vérifie le plan et le montage avant un nouveau départ.')
   }catch(err){toast(err.message)}
@@ -324,7 +331,7 @@ function monitor(root){
  $('#stop').onclick=async()=>{
   try{
    await tool('annuler',{evenement:crypto.randomUUID()})
-   media.reset();submitted=false;state.plan=null;state.validation=null
+   media.reset({newMount:false});submitted=false;state.plan=null;state.validation=null
    navigate('creation');toast('Arrêt demandé. Vérifie la machine avant un nouveau départ.')
   }catch(err){toast(err.message)}
  }
@@ -333,17 +340,17 @@ function monitor(root){
   const action=b.dataset.op
   if(action!=='essai'&&media.restored()&&!confirm('La feuille est-elle restée fixée au même endroit depuis la dernière mesure ? Sinon, choisis Nouveau montage.'))return
   if(action==='essai'&&!confirm('Chute du même format installée et mesurée ?'))return
-  busy=true;paint()
+  busy=true;media.stopWaiting();paint()
   try{
-   const wasRestored=media.restored()
-   if(!await media.check()||media.restored()!==wasRestored||!setupOk())throw Error(media.reason()||'Vérifie le montage.')
+   const wasRestored=media.restored(),wasRaw=media.raw?.()??''
+   if(!await media.check()||(media.restored()&&!wasRestored)||(media.raw?.()??'')!==wasRaw||!setupOk())throw Error(media.reason()||'Vérifie le montage.')
    const fresh=await tool('valider_travail',plan)
    if(!root.isConnected||!setupOk()||state.plan!==plan||fresh.points_isoles!==state.validation.points_isoles||!fresh.vitesses_feutre?.includes(state.validation.speed)||!fresh.panneau_disponible||!fresh.empreinte_plan||fresh.empreinte_plan!==state.validation.empreinte_plan||fresh.traits!==state.validation.traits||String(fresh.bornes_mm)!==String(state.validation.bornes_mm)||!state.plan||!connected||!['idle','complete','stopped','error'].includes(live.status))throw Error('État ou plan modifié. Revalide dans Création.')
    await tool('executer_'+action,{profil:'papier_feutre',vitesse:state.validation.speed,pression:1,passes:1})
-   submitted=true;media.reset();toast('Confirme le départ dans le panneau local.')
+   submitted=true;autoChecked=false;media.reset({newMount:false});toast('Confirme le départ dans le panneau local.')
   }finally{busy=false;paint()}
  }
- $('#refreshMount').onclick=()=>media.prepare()
+ $('#refreshMount').onclick=()=>media.prepare({force:true})
 }
 // L'ancien service termine naturellement sa session 45 s après la fermeture du flux.
 const updating=!$('meta[name="atelier-lock"]')
@@ -389,7 +396,7 @@ $('#disarm').onclick=async()=>{
  try{
    const result=await post('manoeuvre',{disarm,clear:!disarm})
    live={...live,...result}
-   state.plan=null;state.validation=null;media.reset()
+   state.plan=null;state.validation=null;media.reset({newMount:false})
    if(current==='suivi')monitor(view.firstElementChild)
    const next=$('[data-action="follow"]')
    if(next)next.hidden=true
@@ -403,7 +410,7 @@ stream.onmessage=e=>{live=JSON.parse(e.data);connected=true;lastLive=Date.now();
 stream.onerror=()=>{media.disconnect();connected=false;lockView();repaint()}
 setInterval(()=>{if(connected&&Date.now()-lastLive>9000){connected=false;repaint()}},2000)
 async function device(){
- try{const x=await tool('diagnostic_machine');if(!x.windows.usb_present)media.reset();$('#device').innerHTML=x.windows.usb_present?'<span class="dot on"></span>USB détecté':'<span class="dot"></span>USB non détecté'}catch{media.disconnect();$('#device').textContent='Atelier hors ligne'}
+ try{const x=await tool('diagnostic_machine');if(!x.windows.usb_present)media.disconnect();$('#device').innerHTML=x.windows.usb_present?'<span class="dot on"></span>USB détecté':'<span class="dot"></span>USB non détecté'}catch{media.disconnect();$('#device').textContent='Atelier hors ligne'}
 }
 if(!updating){device();setInterval(device,30000)}
 
