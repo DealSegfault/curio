@@ -6,9 +6,10 @@ import uuid
 from contextlib import closing
 
 def cycle(dev,result,folder,evenement):
+    from usb_guard import _at_home
     if str(uuid.UUID(evenement))!=evenement:
         raise ValueError("Identifiant de montage invalide")
-    if result["firmware"]!="CURIO 2 V1.16" or result["etat_brut"]!="0" or tuple(result["position_brute"]) not in ((0,0,10),(3000,3000,10)):
+    if result["firmware"]!="CURIO 2 V1.16" or result["etat_brut"]!="0" or not (_at_home(result["position_brute"]) or tuple(result["position_brute"])==(3000,3000,10)):
         raise ValueError("Curio 2 V1.16 au repos et relevée à l’origine ou au point A4 requise.")
     if dev._query(b"\x1b\x15\x03").replace(" ","")!="0,0":
         raise ValueError("Les deux logements doivent être vides.")
@@ -40,18 +41,21 @@ def cycle(dev,result,folder,evenement):
         if dev.link.write(payload) not in (None,len(payload)):
             raise RuntimeError("Retour incomplet.")
         dev.link.flush()
+        end_pos=None
         for _ in range(120):
             time.sleep(.15)
             status=dev.status()[0]
-            if status=="0" and tuple(dev.position())==(0,0,10):
-                break
-            if status not in ("0","1"):
+            if status=="0":
+                end_pos=tuple(dev.position())
+                if _at_home(end_pos):
+                    break
+            elif status!="1":
                 raise RuntimeError("Retour interrompu, état inattendu.")
         else:
             raise RuntimeError("Origine non confirmée.")
         if dev._query(b"TR1\x03")!="1" or dev._query(b"TP1\x03")!=raw:
             raise RuntimeError("Contrôle après retour non conforme.")
-        result.update(position_mesure=pos,position_finale=(0,0,10),tp1_brut=raw,tr1_brut="1",mesure_fraiche=True,
+        result.update(position_mesure=pos,position_finale=end_pos,tp1_brut=raw,tr1_brut="1",mesure_fraiche=True,
                       mouvement_demande=True,epaisseur_mm=None,evenement=evenement)
         with db:
             db.execute("UPDATE cycles SET resultat=? WHERE id=?",(json.dumps(result),evenement))

@@ -122,8 +122,9 @@ def installer(m):
         m.USB.cancel()
 
         def clore(lecture):
-            if lecture["etat_brut"]!="0" or tuple(lecture["position_brute"])!=(0,0,10):
-                raise ValueError("Repos à l’origine relevée non confirmé.")
+            from usb_guard import _at_home
+            if lecture["etat_brut"]!="0" or not _at_home(lecture["position_brute"]):
+                raise ValueError(f"Repos à l’origine relevée non confirmé (état {lecture['etat_brut']}, position {list(lecture['position_brute'])}).")
             state=incident()
             state.update(status="stopped",stale=False,reason="Suivi interrompu clôturé après contrôle. Vérifie un nouveau plan et son montage.",
                          date=time.time(),updated_local=datetime.now().astimezone().isoformat(timespec="seconds"))

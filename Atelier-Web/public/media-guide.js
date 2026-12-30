@@ -1,6 +1,10 @@
 /** État du montage courant uniquement. Une lecture USB ne prouve ni le maintien ni la mesure. */
 const waitLimit=8*60*1000, pollInterval=2000, maxPollErrors=15
-const fatalPollError=/V1\.12|désarmé|indisponible|non identifié|TP1 non reconnue|TR1 non reconnue|hors ligne/i
+const fatalPollError=/V1\.12|firmware détecté|désarmé|indisponible|non identifié|TP1 non reconnue|TR1 non reconnue|hors ligne/i
+const atHome=p=>{
+  const a=Array.isArray(p)?p:String(p??'').split(',')
+  return a.length===3&&/^[01]$/.test(String(a[0]))&&/^[01]$/.test(String(a[1]))&&String(a[2])==='10'
+}
 const hasStoredHeight=data=>/^\d+$/.test(String(data?.tp1_brut??''))&&Number(data.tp1_brut)<200
 
 export function createMediaGuide(tool){
@@ -10,7 +14,7 @@ export function createMediaGuide(tool){
   let usb=null,auto=false,requiresHold=false,restored=false
   let deadline=0,timer,preparation=0,inFlight=null
   const activePlate=()=>/^0*1$/.test(String(usb?.tr1_brut??''))
-  const ready=()=>!pending&&!error&&usb?.feutre_1_et_2_vide&&['measured','done'].includes(phase)&&usb.etat_brut==='0'&&String(usb.position_brute)==='0,0,10'&&(!auto||activePlate())
+  const ready=()=>!pending&&!error&&usb?.feutre_1_et_2_vide&&['measured','done'].includes(phase)&&usb.etat_brut==='0'&&atHome(usb.position_brute)&&(!auto||activePlate())
   const reason=()=>pending?'Contrôle en cours…':error||(!usb?'Vérifie la connexion et le montage.':auto&&!activePlate()?'Active le plateau électrostatique.':!['measured','done'].includes(phase)?'Vérifie la hauteur du papier.':!usb.feutre_1_et_2_vide?'Installe le feutre en logement 1 et laisse le 2 vide, puis vérifie le montage.':'')
   function check(){
     if(inFlight)return inFlight
@@ -20,7 +24,8 @@ export function createMediaGuide(tool){
       try{
         const data=await tool(auto?'lire_media_v116':'identifier_outils')
         if(token!==generation)return false
-        if(data.etat_brut!=='0'||String(data.position_brute)!=='0,0,10')throw Error('Replace le chariot à l’origine relevée.')
+        if(data.etat_brut!=='0')throw Error(`La Curio n’est pas au repos (état ${data.etat_brut}).`)
+        if(!atHome(data.position_brute))throw Error(`Replace le chariot à l’origine relevée (position ${String(data.position_brute)}).`)
         usb=data
         if(phase!=='failed')error=''
         if(auto&&phase!=='failed'){
@@ -215,7 +220,7 @@ export function createMediaGuide(tool){
           cycle ||= crypto.randomUUID()
           const x=await tool('mesurer_hauteur_a4',{evenement:cycle,a4_pret:true})
           if(token!==generation)return
-          if(!x.mesure_fraiche||x.tr1_brut!=='1'||x.evenement!==cycle||String(x.position_mesure)!=='3000,3000,10'||String(x.position_finale)!=='0,0,10')throw Error('Mesure non confirmée.')
+          if(!x.mesure_fraiche||!/^0*1$/.test(String(x.tr1_brut??''))||x.evenement!==cycle||String(x.position_mesure)!=='3000,3000,10'||!atHome(x.position_finale))throw Error('Mesure non confirmée.')
           restored=false
           usb={...x,position_brute:x.position_finale,deux_vides:true,feutre_1_et_2_vide:false}
           raw=String(x.tp1_brut)
@@ -231,7 +236,7 @@ export function createMediaGuide(tool){
         if(!['idle','complete','stopped','error'].includes(status.status))throw Error('Attends la fin du travail en cours.')
         const {lecture}=await tool('calibrer_hauteur',{lecture_usb:true})
         if(token!==generation||!node.isConnected)return
-        if(!lecture||lecture.etat_brut!=='0'||String(lecture.position_brute)!=='0,0,10')throw Error('La Curio ne signale pas le repos à l’origine relevée. Vérifie son état.')
+        if(!lecture||lecture.etat_brut!=='0'||!atHome(lecture.position_brute))throw Error('La Curio ne signale pas le repos à l’origine relevée. Vérifie son état.')
         if(type==='dessin'&&!lecture.feutre_1_et_2_vide)throw Error('Vérifie le feutre en logement 1 et le logement 2 vide.')
         usb={...usb,...lecture};phase=initial==='start'?(hold?'hold':'measure'):'done'
       }catch(err){
@@ -244,5 +249,5 @@ export function createMediaGuide(tool){
     generation++;pending=false;inFlight=null;usb=null;error='Connexion interrompue. Vérifie le montage.'
     stopWaiting()
   }
-  return {bind,ready,reset,check,prepare,stopWaiting,disconnect,checking:()=>pending,raw:()=>raw,restored:()=>restored&&phase==='measured'}
+  return {bind,ready,reason,reset,check,prepare,stopWaiting,disconnect,checking:()=>pending,raw:()=>raw,restored:()=>restored&&phase==='measured'}
 }

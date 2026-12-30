@@ -191,12 +191,24 @@ export async function mount(root,ctx){
     panel.hidden=!estimate
     panel.querySelector('b').textContent=estimate||''
   }
-  let mountKey
+  let mountKey,autoChecked=false
+  const isAutoA4=()=>['dessin','decoupe'].includes(s.type)&&[+s.w,+s.h].sort((a,b)=>a-b).join()==='210,297'
+  function checkMount(){
+    if(!active||!el.isConnected)return
+    if(!ctx.canPoll?.()){autoChecked=false;return}
+    if(isAutoA4()&&!ctx.media.ready()&&!ctx.media.checking?.()&&!autoChecked){
+      autoChecked=true
+      queueMicrotask(()=>{if(active&&el.isConnected&&ctx.canPoll?.()&&isAutoA4()&&!ctx.media.ready()&&!ctx.media.checking?.())ctx.media.check()})
+    }
+  }
+  ctx.onLive?.(checkMount)
   function updateGuide(){
     const next=JSON.stringify([s.type,s.w,s.h])
     if(mountKey!==next){
       mountKey=next
+      autoChecked=false
       ctx.media.bind($('#mountGuide'),s,()=>{},{canPoll:ctx.canPoll})
+      checkMount()
     }
   }
   function reset(){
@@ -639,6 +651,7 @@ export async function mount(root,ctx){
   showEstimate()
   for(const a of sheet.items)if(a.method===undefined)a.method='original'
   sync()
+  checkMount()
   if(state.reopenPath){
     const path=state.reopenPath;delete state.reopenPath
     reset()

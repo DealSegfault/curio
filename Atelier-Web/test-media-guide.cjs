@@ -381,7 +381,130 @@ async function main() {
     assert(appSrc.includes('id="launchBlocked"'), 'app.js must render #launchBlocked');
   }
 
-  console.log('media-guide tests OK (10 scenarios)');
+  // 11. Accepts 0-1 step jitter at home ([1,1,10]), rejects [2,0,10], stops polling on firmware mismatch.
+  {
+    sessionStorage.clear();
+    const media = mod.createMediaGuide(async () => ({
+      etat_brut: '0', position_brute: [1, 1, 10], tr1_brut: '1', tp1_brut: '8', outils_bruts: '7,0', feutre_1_et_2_vide: true, deux_vides: false,
+    }));
+    const node = makeNode();
+    media.bind(node, a4);
+    await media.prepare();
+    assert.equal(media.ready(), true, 'Should accept [1,1,10] at home');
+
+    const far = mod.createMediaGuide(async () => ({
+      etat_brut: '0', position_brute: [2, 0, 10], tr1_brut: '1', tp1_brut: '8', outils_bruts: '7,0', feutre_1_et_2_vide: true, deux_vides: false,
+    }));
+    const farNode = makeNode();
+    far.bind(farNode, a4);
+    await far.prepare();
+    assert.equal(far.ready(), false, 'Should reject [2,0,10]');
+    assert.match(farNode.els['.mediaStep span'].textContent, /2,0,10/);
+    far.stopWaiting();
+
+    const wrongFw = mod.createMediaGuide(async () => {
+      throw new Error('Lecture média réservée à la Curio 2 V1.16 (firmware détecté : CURIO 2 V1.14).');
+    });
+    const wrongFwNode = makeNode();
+    wrongFw.bind(wrongFwNode, a4);
+    await wrongFw.prepare();
+    assert.equal(timers.pendingCount(), 0, 'Firmware mismatch must stop polling immediately');
+    assert.match(wrongFwNode.els['.mediaStep span'].textContent, /firmware détecté/);
+  }
+
+  // 12. Exports reason() for every blocker state, recovers after disconnect(), and handles [1,1,10] in mesure_a4 and non-A4 calibrer_hauteur.
+  {
+    sessionStorage.clear();
+    let mode = 'plate_off';
+    const media = mod.createMediaGuide(async (name) => {
+      if (name === 'mesurer_hauteur_a4') {
+        return {
+          mesure_fraiche: true,
+          tr1_brut: '01',
+          tp1_brut: '7',
+          evenement: '11111111-1111-4111-8111-111111111111',
+          position_mesure: [3000, 3000, 10],
+          position_finale: [1, 1, 10],
+        };
+      }
+      if (mode === 'plate_off') return { etat_brut: '0', position_brute: [1, 1, 10], tr1_brut: '0', tp1_brut: '200', outils_bruts: '0,0', feutre_1_et_2_vide: false, deux_vides: true };
+      if (mode === 'unmeasured') return { etat_brut: '0', position_brute: [1, 1, 10], tr1_brut: '1', tp1_brut: '200', outils_bruts: '0,0', feutre_1_et_2_vide: false, deux_vides: true };
+      if (mode === 'no_pen') return { etat_brut: '0', position_brute: [1, 1, 10], tr1_brut: '1', tp1_brut: '6', outils_bruts: '0,0', feutre_1_et_2_vide: false, deux_vides: true };
+      return { etat_brut: '0', position_brute: [1, 1, 10], tr1_brut: '1', tp1_brut: '6', outils_bruts: '7,0', feutre_1_et_2_vide: true, deux_vides: false };
+    });
+    assert.equal(typeof media.reason, 'function', 'media.reason must be exported');
+    const node = makeNode();
+    media.bind(node, a4);
+    assert.match(media.reason(), /connexion|montage/i);
+
+    await media.prepare({ force: true });
+    assert.equal(media.ready(), false);
+    assert.match(media.reason(), /plateau/i);
+
+    mode = 'unmeasured';
+    await media.prepare({ force: true });
+    assert.equal(media.ready(), false);
+    assert.match(media.reason(), /hauteur/i);
+
+    // mesurer_hauteur_a4 accepts tr1_brut '01' and position_finale [1,1,10]
+    await node.els['.mediaNext'].onclick({ detail: 1 });
+    assert.equal(media.raw(), '7');
+    assert.match(media.reason(), /feutre/i);
+
+    mode = 'no_pen';
+    await media.prepare({ force: true });
+    assert.equal(media.ready(), false);
+    assert.match(media.reason(), /feutre/i);
+
+    mode = 'ready';
+    await media.prepare({ force: true });
+    assert.equal(media.ready(), true);
+    assert.equal(media.reason(), '');
+
+    // disconnect() sets error in UI & reason(); prepare({force:true}) and prepare() both recover cleanly.
+    media.disconnect();
+    assert.equal(media.ready(), false);
+    assert.equal(media.reason(), 'Connexion interrompue. Vérifie le montage.');
+    assert.equal(node.els['.mediaStep span'].textContent, 'Connexion interrompue. Vérifie le montage.');
+    await media.prepare({ force: true });
+    assert.equal(media.ready(), true);
+    assert.equal(media.reason(), '');
+    assert.equal(node.els['[data-hold]'].classList.contains('confirmed'), true);
+    assert.equal(node.els['[data-height]'].classList.contains('confirmed'), true);
+    assert.equal(node.els['[data-pen]'].classList.contains('confirmed'), true);
+
+    media.disconnect();
+    await media.prepare();
+    assert.equal(media.ready(), true);
+    assert.equal(media.reason(), '');
+
+    // Non-A4 calibrer_hauteur accepts [1,1,10]
+    const nonA4 = mod.createMediaGuide(async (name) => {
+      if (name === 'identifier_outils') return { etat_brut: '0', position_brute: [1, 1, 10], feutre_1_et_2_vide: true, deux_vides: false };
+      if (name === 'surveiller_travail') return { status: 'idle' };
+      if (name === 'calibrer_hauteur') return { lecture: { etat_brut: '0', position_brute: [1, 1, 10], feutre_1_et_2_vide: true, deux_vides: false } };
+      throw new Error('unexpected ' + name);
+    });
+    const nonA4Node = makeNode();
+    nonA4.bind(nonA4Node, { type: 'dessin', w: 150, h: 150 });
+    await nonA4.prepare();
+    await nonA4Node.els['.mediaNext'].onclick({ detail: 1 });
+    await nonA4Node.els['.mediaNext'].onclick({ detail: 1 });
+    assert.equal(nonA4.ready(), true);
+    assert.equal(nonA4.reason(), '');
+  }
+
+  // 13. Structural checks: app.js resets repaint on navigate and tracks usbPresent; creation.js registers onLive.
+  {
+    const appSrc = fs.readFileSync(path.join(__dirname, 'public/app.js'), 'utf8');
+    const creationSrc = fs.readFileSync(path.join(__dirname, 'public/creation.js'), 'utf8');
+    assert(appSrc.includes('let current,cleanup,live,connected=false,usbPresent=null'), 'app.js must track usbPresent');
+    assert(appSrc.includes('repaint=()=>{}'), 'app.js must reset repaint on navigate');
+    assert(appSrc.includes('onLive:fn=>{repaint=fn}'), 'app.js must expose onLive in ctx');
+    assert(creationSrc.includes('ctx.onLive?.(checkMount)'), 'creation.js must register onLive');
+  }
+
+  console.log('media-guide tests OK (13 scenarios)');
 }
 
 main().catch((err) => {

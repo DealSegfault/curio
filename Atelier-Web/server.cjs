@@ -164,7 +164,8 @@ async function handle(req,res){
         const d=await monitor('surveiller_travail')
         if(moving||d.stale||!['idle','complete','stopped'].includes(d.status))throw Error('Arrêt non confirmé. Vérifie la machine.')
         const x=await call('identifier_outils')
-        if(moving||x.etat_brut!=='0'||String(x.position_brute)!=='0,0,10')throw Error('Repos à l’origine non confirmé.')
+        const atHome=p=>Array.isArray(p)&&p.length===3&&[0,1].includes(p[0])&&[0,1].includes(p[1])&&p[2]===10
+        if(moving||x.etat_brut!=='0'||!atHome(x.position_brute))throw Error('Repos à l’origine non confirmé.')
         if(locked())fs.unlinkSync(lockFile)
       }else throw Error('Commande incomplète.')
       result={disarmed:locked()}

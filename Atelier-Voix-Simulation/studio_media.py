@@ -81,7 +81,8 @@ def installer(m):
                         row=db.execute("SELECT date,resultat FROM cycles ORDER BY date DESC LIMIT 1").fetchone()
                     if row and row[1]:
                         last=json.loads(row[1])
-                        if last.get("position_finale")==[0,0,10] and last.get("tp1_brut")==retour["tp1_brut"] and retour["tr1_brut"]=="1":
+                        from usb_guard import _at_home
+                        if isinstance(last.get("position_finale"),list) and _at_home(last["position_finale"]) and last.get("tp1_brut")==retour["tp1_brut"] and retour["tr1_brut"].lstrip("0")=="1":
                             retour["dernier_cycle"]=dict(id=last["evenement"],date=row[0])
             except Exception as exc:
                 trace("erreur",raison=str(exc))

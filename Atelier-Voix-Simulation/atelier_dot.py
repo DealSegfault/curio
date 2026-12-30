@@ -48,8 +48,9 @@ def installer(m):
         if surface=="inconnue": raisons.append("Préciser la surface")
         if surface!="mate" and not zone_mate_confirmee: raisons.append("Vérifier une zone mate pour le capteur optique hors dessin")
         usb=m.operation_usb() if lecture_usb else None
+        from usb_guard import _at_home
         if not usb: raisons.append("État machine non vérifié")
-        elif usb["etat_brut"]!="0" or tuple(usb["position_brute"])!=(0,0,10): raisons.append("État prêt et origine relevée non confirmés")
+        elif usb["etat_brut"]!="0" or not _at_home(usb["position_brute"]): raisons.append("État prêt et origine relevée non confirmés")
         return dict(mesure_mm=None,automatique=False,declaree="epaisseur verifiee" in m.A.checks,
                     controles_restants=raisons,lecture=usb,mouvement=False,autorisation=False,
                     consigne="Vérifier la zone du capteur côté 2 au-dessus du matériau, hors bord. Détection via la touche de la machine ou le flux guidé de Studio. Attendre l’arrêt complet. Une déclaration ne vaut pas mesure numérique.")

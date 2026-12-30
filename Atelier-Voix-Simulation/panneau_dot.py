@@ -4,17 +4,46 @@ from types import SimpleNamespace
 import mcp_curio as m
 from pilotage import preparer,Progression,FINAL
 
+def make_reporting_run(base_cls):
+    # Observe only positions acknowledged by the existing USB driver.
+    class ReportingRun(base_cls):
+        def verify(self,origin=True):
+            import re
+            from pen_job import ETX
+            from usb_guard import _at_home
+            self.check();self.dev.firmware=self.dev._query(b'FG'+ETX)
+            if not re.fullmatch(r'CURIO\s*2\s+V[0-9.]+',self.dev.firmware,re.I):raise RuntimeError('Machine Curio 2 non identifiée.')
+            self.check()
+            if self.dev.status()[0]!='0':raise RuntimeError('Machine pas prête.')
+            self.check();pos=tuple(self.dev.position())
+            if pos[2]!=10 or (origin and not _at_home(pos)):raise RuntimeError(f'Le feutre doit être relevé et le chariot au zéro d’origine (position {list(pos)}).')
+            self.check()
+            if self.dev._query(b'\x1b\x15').replace(' ','')!='7,0':raise RuntimeError('Feutre ID7 chariot 1 et chariot 2 vide non confirmés.')
+        def ready(self,expected):
+            if tuple(expected)==(0,0,10):
+                from usb_guard import _at_home
+                deadline=self.clock()+35
+                while self.clock()<deadline:
+                    self.check();st=self.dev.status()[0]
+                    self.check()
+                    if st=='0':
+                        pos=tuple(self.dev.position())
+                        if _at_home(pos):
+                            self.report("position",(pos[1],pos[0],pos[2]))
+                            return
+                    elif st!='1':raise RuntimeError('État machine inattendu : '+st)
+                    self.sleep(.1)
+                raise RuntimeError('Position ou état non confirmé : '+str(expected))
+            super().ready(expected)
+            y,x,z=expected
+            self.report("position",(x,y,z))
+    return ReportingRun
+
 def main():
     import tkinter as tk
     import pen_panel
     from pen_panel import PenPanel
-    # Observe only positions acknowledged by the existing USB driver.
-    class ReportingRun(pen_panel.PenRun):
-        def ready(self,expected):
-            super().ready(expected)
-            y,x,z=expected
-            self.report("position",(x,y,z))
-    pen_panel.PenRun=ReportingRun
+    pen_panel.PenRun=make_reporting_run(pen_panel.PenRun)
     from detection_curio import presence
     if (m.ROOT/"manoeuvre.lock").exists():raise RuntimeError("Atelier désarmé")
     if not m.USB.enabled or not presence()["usb_present"]:raise RuntimeError("USB indisponible")

@@ -17,8 +17,9 @@ let timer
 function toast(text){const node=$('#toast');node.textContent=text;node.hidden=false;clearTimeout(timer);timer=setTimeout(()=>node.hidden=true,5500)}
 window.addEventListener('unhandledrejection',e=>toast(e.reason?.message||'Connexion locale perdue'))
 const media=createMediaGuide(tool)
-const canPollMedia=()=>connected&&!live?.disarmed&&['idle','complete','stopped','error'].includes(live?.status)
-const state={},ctx={media,canPoll:canPollMedia,tool,cut:args=>post("cut-preview",args),traces:args=>post("traces",args),toast,navigate,state,importFiles:()=>post('import'),preview:id=>'/api/preview?id='+encodeURIComponent(id)}
+let current,cleanup,live,connected=false,usbPresent=null,lastLive=0
+const canPollMedia=()=>connected&&usbPresent!==false&&!live?.disarmed&&['idle','complete','stopped','error'].includes(live?.status)
+const state={},ctx={media,canPoll:canPollMedia,onLive:fn=>{repaint=fn},tool,cut:args=>post("cut-preview",args),traces:args=>post("traces",args),toast,navigate,state,importFiles:()=>post('import'),preview:id=>'/api/preview?id='+encodeURIComponent(id)}
 const pages={
  agenda:['Agenda','Carnet de bord','M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4 M8 14h2 M14 14h2 M8 17h2'],
  creation:['Création','Création','M3 21l5-1 13-13-4-4L4 16z M14 6l4 4 M4 16l4 4'],
@@ -27,11 +28,10 @@ const pages={
 }
 $('nav').innerHTML=Object.entries(pages).map(([k,[label,,path]])=>'<button data-page="'+k+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg>'+label+'</button>').join('')
 for(const b of document.querySelectorAll('nav button'))b.onclick=()=>navigate(b.dataset.page)
-let current,cleanup,live,connected=false,lastLive=0
 async function navigate(k){
  if(!pages[k])return
  if(k!=='creation'&&k!=='suivi')media.stopWaiting()
- cleanup?.();cleanup=null;current=k
+ cleanup?.();cleanup=null;repaint=()=>{};current=k
  for(const b of document.querySelectorAll('nav button')){if(b.dataset.page===k)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}
  $('h1').textContent=pages[k][1];$('#kicker').textContent='Atelier Curio 2   /   '+new Date().toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'})
  actions.replaceChildren();let root=document.createElement('div');view.replaceChildren(root);window.scrollTo(0,0)
@@ -419,7 +419,11 @@ stream.onmessage=e=>{live=JSON.parse(e.data);connected=true;lastLive=Date.now();
 stream.onerror=()=>{media.disconnect();connected=false;lockView();repaint()}
 setInterval(()=>{if(connected&&Date.now()-lastLive>9000){connected=false;repaint()}},2000)
 async function device(){
- try{const x=await tool('diagnostic_machine');if(!x.windows.usb_present)media.disconnect();$('#device').innerHTML=x.windows.usb_present?'<span class="dot on"></span>USB détecté':'<span class="dot"></span>USB non détecté'}catch{media.disconnect();$('#device').textContent='Atelier hors ligne'}
+ try{
+  const x=await tool('diagnostic_machine')
+  if(!x.windows.usb_present){usbPresent=false;media.disconnect();$('#device').innerHTML='<span class="dot"></span>USB non détecté';repaint()}
+  else{const wasDown=usbPresent===false;usbPresent=true;$('#device').innerHTML='<span class="dot on"></span>USB détecté';if(wasDown)repaint()}
+ }catch{usbPresent=false;media.disconnect();$('#device').textContent='Atelier hors ligne';repaint()}
 }
 if(!updating){device();setInterval(device,30000)}
 

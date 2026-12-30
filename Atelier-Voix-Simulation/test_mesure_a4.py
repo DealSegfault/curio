@@ -43,3 +43,7 @@ class A4(unittest.TestCase):
         self.d.positions=iter([(0,0,10)])
         with self.assertRaises(ValueError):self.run_cycle()
         self.assertEqual(self.d.calls.count(cmd),1)
+    def test_home_jitter(self):
+        self.d.positions=iter([(1,1,10),(3000,3000,10),(1,1,10)])
+        res=self.run_cycle()
+        self.assertEqual(res['position_finale'],(1,1,10))

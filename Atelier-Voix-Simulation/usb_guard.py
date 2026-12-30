@@ -15,6 +15,10 @@ def reservation_usb(stack,dbpath):
         c=stack.enter_context(closing(sqlite3.connect(path,timeout=0)))
         c.execute("BEGIN EXCLUSIVE")
 
+def _at_home(pos):
+    t=tuple(pos)
+    return len(t)==3 and all(isinstance(v,int) and not isinstance(v,bool) for v in t) and t[0] in (0,1) and t[1] in (0,1) and t[2]==10
+
 class USBGuard:
  def __init__(self,dbpath,factory=None,enabled=None,clock=time.monotonic):
     self.dbpath=dbpath;self.factory=factory;self.enabled=(os.environ.get("CURIO_USB_OPT_IN")=="1") if enabled is None else enabled;self.clock=clock;self.pending=None;self.lock=threading.Lock()
@@ -58,8 +62,12 @@ class USBGuard:
            result["feutre_1_et_2_vide"]=raw=="7,0"
            result["deux_vides"]=raw=="0,0"
         if op=="media_v116":
-           if fw!="CURIO 2 V1.16" or status!="0" or tuple(pos)!=(0,0,10):
-              raise RuntimeError("Lecture média réservée à la Curio 2 V1.16 au repos et à l’origine relevée.")
+           if fw!="CURIO 2 V1.16":
+              raise RuntimeError(f"Lecture média réservée à la Curio 2 V1.16 (firmware détecté : {fw}).")
+           if status!="0":
+              raise RuntimeError(f"La Curio 2 n’est pas au repos (état brut : {status}).")
+           if not _at_home(pos):
+              raise RuntimeError(f"Replace le chariot à l’origine relevée (position brute : {list(pos)}).")
            # V1.16: branches de consultation uniquement, sans réessai.
            tp=dev._query(b"TP1"+ETX)
            if not re.fullmatch(r"[+-]?[0-9]{1,6}",tp):raise RuntimeError("Réponse TP1 non reconnue : "+repr(tp[:24]))

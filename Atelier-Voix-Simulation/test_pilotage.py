@@ -110,4 +110,34 @@ class Pilotage(unittest.TestCase):
                 for path in (shared,legacy):
                     with self.assertRaises(sqlite3.OperationalError), ExitStack() as other:usb_guard.reservation_usb(other,path)
             with ExitStack() as stack:usb_guard.reservation_usb(stack,shared)
+    def test_reporting_run_accepts_home_jitter(self):
+        from pen_job import PenRun
+        from panneau_dot import make_reporting_run
+        from test_pen_job import MockPen
+        ReportingRun=make_reporting_run(PenRun)
+
+        class JitterPen(MockPen):
+            def write(self,blob):
+                n=super().write(blob)
+                if self.pos==(0,0,10):self.pos=(1,1,10)
+                return n
+
+        _,plan=p.preparer(self.job,"perimetre")
+        dev=JitterPen(pos=(1,1,10))
+        events=[]
+        self.assertEqual(ReportingRun(lambda:dev,lambda *a:events.append(a)).run(plan,lambda:self.fail(),perimeter_only=True),0)
+        self.assertEqual(dev.pos,(1,1,10))
+        self.assertIn(("position",(1,1,10)),events)
+
+        _,draw_plan=p.preparer(self.job,"travail")
+        draw_dev=JitterPen(pos=(1,1,10))
+        self.assertEqual(ReportingRun(lambda:draw_dev).run(draw_plan,lambda:True),draw_plan.count)
+        self.assertEqual(draw_dev.pos,(1,1,10))
+
+        for bad in ((2,0,10),(0,0,11)):
+            bad_dev=MockPen(pos=bad)
+            with self.assertRaises(RuntimeError):
+                ReportingRun(lambda:bad_dev).run(plan,lambda:self.fail(),perimeter_only=True)
+            self.assertEqual(bad_dev.sent,[])
+            self.assertTrue(bad_dev.closed)
 if __name__=="__main__":unittest.main()
